@@ -4,6 +4,7 @@ import ctypes
 import os
 from pathlib import Path
 
+from fm_ai.memory.reader import ProcessMemoryReader
 from fm_ai.memory.regions import MemoryRegion, ProcessInfo
 
 
@@ -32,7 +33,7 @@ def parse_maps(content: str) -> list[MemoryRegion]:
     return regions
 
 
-class LinuxProcessReader:
+class LinuxProcessReader(ProcessMemoryReader):
     platform = "linux"
 
     def __init__(self, pid: int) -> None:
@@ -44,17 +45,17 @@ class LinuxProcessReader:
     @staticmethod
     def find_processes(query: str) -> list[ProcessInfo]:
         needle = query.casefold()
-        matches = []
+        matches: list[ProcessInfo] = []
         for entry in Path("/proc").iterdir():
             if not entry.name.isdigit():
                 continue
             try:
                 name = (entry / "comm").read_text().strip()
-                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
             except (OSError, UnicodeError):
                 continue
             if needle in f"{name} {command}".casefold():
-                matches.append(ProcessInfo(int(entry.name), name))
+                matches.append(ProcessInfo(int(entry.name), name, command))
         return sorted(matches, key=lambda process: process.pid)
 
     def read_bytes(self, address: int, size: int) -> bytes:
@@ -96,9 +97,3 @@ class LinuxProcessReader:
         if self._mem_fd is not None:
             os.close(self._mem_fd)
             self._mem_fd = None
-
-    def __enter__(self) -> LinuxProcessReader:
-        return self
-
-    def __exit__(self, *_args: object) -> None:
-        self.close()
