@@ -70,3 +70,30 @@ def test_now_iso_parses() -> None:
     value = now_iso()
     assert "T" in value
     assert value.endswith("+00:00") or value.endswith("Z")
+
+
+def test_reference_ignores_invalid_numeric_metadata() -> None:
+    block = reference(
+        {
+            "snapshot_id": "s",
+            "fm_pid": "not-an-int",
+            "players_count": "bad",
+            "staff_count": "",
+        }
+    )
+    assert block["fm_pid"] is None
+    assert block["players"] == 0
+    assert block["staff"] == 0
+
+
+def test_snapshot_status_includes_optional_live_fields() -> None:
+    from fm_ai.mcp.algorithms.snapshot import SnapshotStatus
+
+    block = SnapshotStatus(
+        live_probe=True,
+        live_game_date="2026-07-01",
+        fm_process_running=True,
+    ).to_map()
+    assert block["live_probe"] is True
+    assert block["live_game_date"] == "2026-07-01"
+    assert block["fm_process_running"] is True

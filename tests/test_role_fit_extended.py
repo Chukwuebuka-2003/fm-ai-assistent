@@ -10,8 +10,10 @@ from fm_ai.mcp.algorithms.role_fit import (
     attribute_key,
     build_role_weights,
     normalize,
+    normalized_position,
     phase_fit,
     position_attribute_weights,
+    position_column,
     position_group,
     position_score,
     profile_similarity,
@@ -148,3 +150,83 @@ def test_profile_similarity_different_profiles_score_lower() -> None:
     assert profile_similarity(reference, candidate, position="ST") < profile_similarity(
         reference, dict(reference), position="ST"
     )
+
+
+def test_position_aliases_cover_central_and_sided_variants() -> None:
+    assert position_column(None) is None
+    assert position_column("DM(L)") == "DMC"
+    assert position_column("MC(R)") == "MC"
+    assert position_column("DC(L)") == "DC"
+    assert position_column("AMC(R)") == "AMC"
+    assert position_column("ST(L)") == "ST"
+    assert normalized_position("str") == "ST"
+    assert normalized_position(None) is None
+    assert normalized_position("not-a-position") is None
+
+
+def test_role_fit_uses_exact_role_weight_map() -> None:
+    key = RoleKey("Striker", "In Possession", "Advanced Forward")
+    fit = role_fit(
+        _player(),
+        "Advanced Forward",
+        "In Possession",
+        "ST",
+        role_weights={key: {"finishing": 2, "composure": 1}},
+    )
+    assert fit.available is True
+    assert fit.score == 16.3
+
+
+def test_role_fit_skips_nonmatching_attribute_rows() -> None:
+    rows = [
+        RoleAttributeRow("Goalkeeper", "Sweeper Keeper", "Out of Possession", "primary", "Reflexes"),
+        RoleAttributeRow("Striker", "Pressing Forward", "In Possession", "primary", "Work Rate"),
+        RoleAttributeRow("Striker", "Advanced Forward", "Out of Possession", "primary", "Pace"),
+    ]
+    fit = role_fit(_player(), "Advanced Forward", "In Possession", "ST", role_attributes=rows)
+    assert fit.available is False
+
+
+def test_role_fit_zero_weight_map_is_unavailable() -> None:
+    key = RoleKey("Striker", "In Possession", "Advanced Forward")
+    fit = role_fit(
+        _player(),
+        "Advanced Forward",
+        "In Possession",
+        "ST",
+        role_weights={key: {"finishing": 0}},
+    )
+    assert fit.available is False
+
+
+def test_position_attribute_weights_unknown_position_empty() -> None:
+    assert position_attribute_weights(None) == {}
+    assert position_attribute_weights("spaceship") == {}
+
+
+def test_profile_similarity_without_weights_is_zero() -> None:
+    assert profile_similarity(_player(), _player(), position="spaceship") == 0.0
+
+
+def test_profile_similarity_uses_slot_phase_weights() -> None:
+    slot = {
+        "position": "ST",
+        "in_possession": {
+            "position": "ST",
+            "role": "Advanced Forward",
+            "weights": {"finishing": 2, "pace": 1},
+        },
+        "out_of_possession": None,
+    }
+    reference = _player(finishing=20, pace=20)
+    candidate = _player(finishing=1, pace=1)
+    assert profile_similarity(reference, candidate, slot=slot) == 0.0
+
+
+def test_profile_similarity_slot_falls_back_to_position_weights() -> None:
+    slot = {
+        "position": "ST",
+        "in_possession": {"position": "ST", "role": "Advanced Forward"},
+        "out_of_possession": {"position": "unknown", "role": "No role"},
+    }
+    assert profile_similarity(_player(), _player(), slot=slot) == 100.0
