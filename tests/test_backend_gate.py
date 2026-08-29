@@ -76,13 +76,13 @@ async def backend(tmp_path: Path):
 async def test_analyze_squad_reports_squad_composition(backend: SQLiteToolBackend) -> None:
     result = await backend.analyze_squad({"managingClub": "Test FC"})
     assert result["squad_size"] == 4
-    assert result["position_depth"]["ST"] >= 3
+    assert next(row for row in result["position_depth"] if row["position"] == "ST")["viable_options"] >= 3
     assert result["tactic_loaded"] is False
 
 
 async def test_analyze_squad_minimum_position_score_filters(backend: SQLiteToolBackend) -> None:
     high = await backend.analyze_squad({"managingClub": "Test FC", "minimumPositionScore": 18})
-    assert high["position_depth"]["ST"] <= 1
+    assert next(row for row in high["position_depth"] if row["position"] == "ST")["viable_options"] <= 1
 
 
 async def test_get_club_context_squad_summary(backend: SQLiteToolBackend) -> None:

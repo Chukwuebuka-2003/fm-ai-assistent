@@ -4,10 +4,20 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from fm_ai.db.store import Database
+from fm_ai.mcp.algorithms.lineup_optimizer import (
+    PlayerSnapshot,
+    SlotDefinition,
+    constraints_from_arguments,
+    optimize,
+)
+from fm_ai.mcp.algorithms.role_fit import RoleAttributeRow, build_role_weights, slot_fit
 from fm_ai.mcp.tools import ToolBackend
+
+if TYPE_CHECKING:
+    from fm_ai.web.state import WebState
 
 POSITION_COLUMNS = {
     "GK": "goalkeeper",
@@ -69,9 +79,16 @@ def _clean(row: dict[str, Any], *, player: bool = False, staff: bool = False) ->
 
 
 class SQLiteToolBackend(ToolBackend):
-    def __init__(self, database: Database, data_directory: Path | None = None) -> None:
+    def __init__(
+        self,
+        database: Database,
+        data_directory: Path | None = None,
+        *,
+        web_state: WebState | None = None,
+    ) -> None:
         self.database = database
         self.data_directory = data_directory or Path.home() / ".fm-ai-assistent"
+        self.web_state = web_state
 
     async def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         handler = cast(
@@ -580,35 +597,335 @@ class SQLiteToolBackend(ToolBackend):
         }
 
     async def analyze_squad(self, args: dict[str, Any]) -> dict[str, Any]:
-        club_name = args.get("managingClub")
-        if not club_name:
-            raise ValueError("managingClub is required when no managed club is detected")
+        club = args.get("managingClub")
+        if not club and self.web_state is not None and self.web_state.managed_club.available():
+            club = self.web_state.managed_club.club_name
+        if not club:
+            raise ValueError("managingClub is required because the current managed club is unavailable")
         rows = await self.database.fetch_all(
             "SELECT * FROM players WHERE LOWER(COALESCE(playing_club,club))=LOWER(:club) ORDER BY ca DESC",
-            {"club": club_name},
+            {"club": club},
         )
+        from fm_ai.web.filters import position_text
+
+        def age_value(row: dict[str, Any]) -> int | None:
+            value = row.get("age")
+            try:
+                return int(value) if value is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        def compact(row: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "player_unique_id": row.get("unique_id"),
+                "name": row.get("name"),
+                "age": age_value(row),
+                "nationality": row.get("nationality"),
+                "club": row.get("club"),
+                "playing_club": row.get("playing_club"),
+                "position_text": position_text(row),
+                "ca": row.get("ca"),
+                "pa": row.get("pa"),
+                "asking_price": row.get("asking_price"),
+                "salary_weekly": row.get("salary_weekly_raw"),
+                "contract_end": row.get("contract_end_date"),
+                "injured": bool(row.get("injured")),
+                "transfer_agreed": bool(row.get("transfer_agreed")),
+            }
+
         minimum = max(1, min(int(args.get("minimumPositionScore") or 15), 20))
-        depth = {
-            position: sum(1 for row in rows if (row.get(column) or 0) >= minimum)
-            for position, column in POSITION_COLUMNS.items()
-        }
+        position_depth: list[dict[str, Any]] = []
+        for label, column in POSITION_COLUMNS.items():
+            candidates = [row for row in rows if int(row.get(column) or 0) >= minimum]
+            available = [row for row in candidates if not row.get("injured")]
+            ranked = sorted(
+                candidates, key=lambda row: (int(row.get(column) or 0), int(row.get("ca") or 0)), reverse=True
+            )
+            viable_count = len(candidates)
+            position_depth.append(
+                {
+                    "position": label,
+                    "viable_options": viable_count,
+                    "available_options": len(available),
+                    "coverage": "healthy" if viable_count >= 3 else "thin" if viable_count else "gap",
+                    "availability": "healthy" if len(available) >= 3 else "thin" if available else "gap",
+                    "best_options": [
+                        {**compact(row), "position_score": int(row.get(column) or 0)} for row in ranked[:3]
+                    ],
+                }
+            )
+
+        tactic = self.web_state.tactic if self.web_state is not None else None
+        tactic_loaded = bool(tactic and tactic.active and tactic.definition and tactic.definition.get("slots"))
+        optimized: dict[str, Any] | None = None
+        optimized_core: dict[str, Any] | None = None
+        tactic_slots: list[dict[str, Any]] = []
+        priorities: list[dict[str, Any]] = []
+        if tactic_loaded:
+            optimized = await self.optimize_lineup({**args, "managingClub": club, "alternativeLimit": 3})
+            assert tactic is not None and tactic.definition is not None
+            role_rows = await self.database.fetch_all(
+                "SELECT r.position_group,r.role_name,r.phase,ra.attribute_priority,a.attribute_name "
+                "FROM fm_role r JOIN fm_role_attribute ra ON ra.role_id=r.id "
+                "JOIN fm_attribute a ON a.id=ra.attribute_id"
+            )
+            attributes = tuple(
+                RoleAttributeRow(
+                    str(row["position_group"]),
+                    str(row["role_name"]),
+                    str(row["phase"]),
+                    str(row["attribute_priority"]),
+                    str(row["attribute_name"]),
+                )
+                for row in role_rows
+            )
+            weights = build_role_weights(attributes)
+            for raw_slot in cast(list[dict[str, Any]], tactic.definition["slots"]):
+                fits = [
+                    (row, slot_fit(row, raw_slot, role_weights=weights, role_attributes=attributes).to_map())
+                    for row in rows
+                ]
+                viable = [(row, fit) for row, fit in fits if fit["viable"]]
+                available_fits = [(row, fit) for row, fit in viable if not row.get("injured")]
+                viable.sort(key=lambda value: float(value[1]["overall"]), reverse=True)
+                tactic_slots.append(
+                    {
+                        "slot": raw_slot["slot"],
+                        "in_possession": raw_slot.get("in_possession"),
+                        "out_of_possession": raw_slot.get("out_of_possession"),
+                        "viable_options": len(viable),
+                        "available_viable_options": len(available_fits),
+                        "coverage": "healthy" if len(viable) >= 3 else "thin" if viable else "gap",
+                        "availability": "healthy"
+                        if len(available_fits) >= 3
+                        else "thin"
+                        if available_fits
+                        else "gap",
+                        "best_options": [
+                            {
+                                "player_unique_id": row.get("unique_id"),
+                                "name": row.get("name"),
+                                "age": age_value(row),
+                                "ca": row.get("ca"),
+                                "pa": row.get("pa"),
+                                "contract_end": row.get("contract_end_date"),
+                                "injured": bool(row.get("injured")),
+                                "fit": fit,
+                            }
+                            for row, fit in viable[:3]
+                        ],
+                    }
+                )
+            for slot_number in optimized["bottleneck_slots"]:
+                source = next(row for row in tactic_slots if row["slot"] == slot_number)
+                assignment = next((row for row in optimized["lineup"] if row["tactic_slot"] == slot_number), None)
+                priorities.append(
+                    {
+                        "slot": slot_number,
+                        "coverage": source["coverage"],
+                        "in_possession": source["in_possession"],
+                        "out_of_possession": source["out_of_possession"],
+                        "optimized_starter_fit": assignment["fit"]["overall"] if assignment else None,
+                        "reason": "globally selected starter has a sub-70 two-phase fit"
+                        if assignment
+                        else "no unique viable player can fill this slot",
+                    }
+                )
+            optimized_core = {
+                key: optimized[key]
+                for key in (
+                    "filled_slots",
+                    "team_score_total",
+                    "team_score_average",
+                    "lineup",
+                    "unfilled_slots",
+                    "bottleneck_slots",
+                    "warnings",
+                )
+            }
+
         return {
-            "club": club_name,
+            "snapshot": await self._snapshot(),
+            "club": club,
             "squad_size": len(rows),
-            "tactic": None,
-            "tactic_loaded": False,
-            "tactic_fingerprint": None,
-            "position_depth": depth,
-            "players": [_clean(row, player=True) for row in rows],
+            "position_depth": position_depth,
+            "age_risks": [compact(row) for row in rows if (age_value(row) or 0) >= 33],
+            "contract_risks": [],
+            "injuries": [compact(row) for row in rows if row.get("injured")],
+            "loaned_in": [],
+            "loaned_out": [],
+            "future_arrivals": [compact(row) for row in rows if row.get("future_transfer_club")],
+            "youth_pathways": [],
+            "tactic_loaded": tactic_loaded,
+            "tactic": tactic.title if tactic_loaded and tactic else None,
+            "tactic_fingerprint": tactic.fingerprint if tactic_loaded and tactic else None,
+            "tactic_slots": tactic_slots,
+            "optimized_lineup": optimized_core,
+            "recruitment_priorities": priorities,
             "limitations": [
                 "No condition, morale, match sharpness, suspension or match-performance data is loaded.",
                 "Best-XI suggestions are attribute and availability estimates, not match-day selections.",
             ],
-            "snapshot": await self._snapshot(),
         }
 
     async def optimize_lineup(self, args: dict[str, Any]) -> dict[str, Any]:
-        raise ValueError("no structured tactic is loaded; upload a tactic .fmf first")
+        tactic = self.web_state.tactic if self.web_state is not None else None
+        definition = tactic.definition if tactic is not None and tactic.active else None
+        if not definition or not definition.get("slots"):
+            raise ValueError("no structured tactic is loaded; upload a tactic .fmf first")
+        assert tactic is not None
+        club_name = args.get("managingClub")
+        if not club_name:
+            managed = self.web_state.managed_club if self.web_state is not None else None
+            club_name = managed.club_name if managed is not None and managed.available() else None
+        if not club_name:
+            raise ValueError("managingClub is required because the current managed club is unavailable")
+
+        rows = await self.database.fetch_all(
+            "SELECT * FROM players WHERE LOWER(COALESCE(playing_club,club))=LOWER(:club)",
+            {"club": club_name},
+        )
+        role_rows = await self.database.fetch_all(
+            "SELECT r.position_group,r.role_name,r.phase,ra.attribute_priority,a.attribute_name "
+            "FROM fm_role r JOIN fm_role_attribute ra ON ra.role_id=r.id "
+            "JOIN fm_attribute a ON a.id=ra.attribute_id"
+        )
+        attributes = tuple(
+            RoleAttributeRow(
+                str(row["position_group"]),
+                str(row["role_name"]),
+                str(row["phase"]),
+                str(row["attribute_priority"]),
+                str(row["attribute_name"]),
+            )
+            for row in role_rows
+        )
+        weights = build_role_weights(attributes)
+        slots = tuple(
+            SlotDefinition(
+                index=int(raw["slot"]),
+                in_possession=cast(dict[str, Any] | None, raw.get("in_possession")),
+                out_of_possession=cast(dict[str, Any] | None, raw.get("out_of_possession")),
+            )
+            for raw in cast(list[dict[str, Any]], definition["slots"])
+        )
+        players = tuple(
+            PlayerSnapshot(
+                uniqueId=int(row["unique_id"]),
+                name=row.get("name"),
+                injured=bool(row.get("injured")),
+                ca=row.get("ca"),
+                worldReputation=row.get("world_reputation"),
+            )
+            for row in rows
+            if row.get("unique_id") is not None
+        )
+        by_id = {int(row["unique_id"]): row for row in rows if row.get("unique_id") is not None}
+
+        def fit_for(player: PlayerSnapshot, slot: SlotDefinition) -> dict[str, Any]:
+            value = slot_fit(
+                by_id[player.uniqueId],
+                {
+                    "slot": slot.index,
+                    "in_possession": slot.in_possession,
+                    "out_of_possession": slot.out_of_possession,
+                },
+                role_weights=weights,
+                role_attributes=attributes,
+            )
+            return value.to_map()
+
+        constraints = constraints_from_arguments(
+            {
+                **args,
+                "snapshotId": (await self._snapshot()).get("snapshot_id"),
+                "tacticFingerprint": tactic.fingerprint,
+            }
+        )
+        result = optimize(players, slots, constraints, fit_for)
+
+        def phase_map(phase: Any) -> Any:
+            return dict(phase) if phase is not None else None
+
+        def compact(player: PlayerSnapshot) -> dict[str, Any]:
+            from fm_ai.web.filters import position_text
+
+            row = by_id[player.uniqueId]
+            age = row.get("age")
+            return {
+                "player_unique_id": player.uniqueId,
+                "name": row.get("name"),
+                "age": int(age) if isinstance(age, str) and age.isdigit() else age,
+                "nationality": row.get("nationality"),
+                "club": row.get("club"),
+                "playing_club": row.get("playing_club"),
+                "ca": row.get("ca"),
+                "pa": row.get("pa"),
+                "asking_price": row.get("asking_price"),
+                "salary_weekly": row.get("salary_weekly_raw"),
+                "contract_end": row.get("contract_end_date"),
+                "injured": bool(row.get("injured")),
+                "transfer_agreed": bool(row.get("transfer_agreed")),
+                "position_text": position_text(row),
+            }
+
+        def alternative(value: Any) -> dict[str, Any]:
+            return {
+                **compact(value.player),
+                "fit": dict(value.fit),
+                "assigned_tactic_slot": value.assignedTacticSlot,
+                "disrupts_another_slot": value.disruptsAnotherSlot(),
+            }
+
+        lineup = []
+        for assignment in result.assignments:
+            lineup.append(
+                {
+                    "tactic_slot": assignment.slot.index,
+                    "in_possession": phase_map(assignment.slot.in_possession),
+                    "out_of_possession": phase_map(assignment.slot.out_of_possession),
+                    "player": compact(assignment.player),
+                    "fit": dict(assignment.fit),
+                    "locked": assignment.locked,
+                    "alternatives": [alternative(value) for value in result.alternatives[assignment.slot.index]],
+                }
+            )
+        unfilled = [
+            {
+                "tactic_slot": slot.index,
+                "in_possession": phase_map(slot.in_possession),
+                "out_of_possession": phase_map(slot.out_of_possession),
+                "alternatives": [alternative(value) for value in result.alternatives[slot.index]],
+            }
+            for slot in result.unfilledSlots
+        ]
+        return {
+            "snapshot": await self._snapshot(),
+            "club": club_name,
+            "tactic": tactic.title,
+            "tactic_fingerprint": tactic.fingerprint,
+            "constraints": {
+                "minimum_position_score": constraints.minimumPositionScore,
+                "include_injured": constraints.includeInjured,
+                "unavailable_player_unique_ids": sorted(constraints.unavailablePlayerUniqueIds),
+                "locked_assignments": [
+                    {"tacticSlot": value.tacticSlot, "playerUniqueId": value.playerUniqueId}
+                    for value in constraints.lockedAssignments
+                ],
+                "alternative_limit": constraints.alternativeLimit,
+            },
+            "filled_slots": len(result.assignments),
+            "team_score_total": result.totalScore,
+            "team_score_average": result.averageScore,
+            "lineup": lineup,
+            "unfilled_slots": unfilled,
+            "bottleneck_slots": list(result.bottleneckSlots),
+            "warnings": list(result.warnings),
+            "limitations": [
+                "Condition, morale, match sharpness and suspensions are not available.",
+                "This is an attribute-and-availability XI, not a match-day prediction.",
+            ],
+        }
 
     async def recruit_for_tactic_slot(self, args: dict[str, Any]) -> dict[str, Any]:
         slot_index = int(args["tacticSlot"])

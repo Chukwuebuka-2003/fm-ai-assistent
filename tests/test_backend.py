@@ -340,7 +340,7 @@ async def test_analyze_squad_groups_positions(backend: SQLiteToolBackend) -> Non
     result = await backend.analyze_squad({"managingClub": "Test FC"})
     assert result["club"] == "Test FC"
     assert result["squad_size"] == 1
-    assert result["position_depth"]["ST"] == 1
+    assert next(row for row in result["position_depth"] if row["position"] == "ST")["viable_options"] == 1
     assert result["tactic_loaded"] is False
     assert result["limitations"]
 

@@ -251,24 +251,22 @@ class WebState:
 
 
 def _extract_tactic_definition(file_name: str, raw: bytes) -> dict[str, Any] | None:
-    """Best-effort decode of an FM26 .fmf tactic.
+    """Decode the same structured FM26 tactic consumed by MCP tools."""
 
-    The full Python port of ``FmfTacticParser`` is out of scope for this slice
-    (it lives in the ``mcp/backend`` tactic module).  Here we extract a few
-    stable header bytes and return a friendly preview so the UI can render
-    something useful without parsing the entire format.
-    """
+    from fm_ai.tactic.definition import TacticDefinition
+    from fm_ai.tactic.fmf_parser import FmfTacticParser
 
-    if len(raw) < 26:
-        return None
-    header = raw[:26]
-    return {
-        "title": file_name.removesuffix(".fmf"),
-        "size_bytes": len(raw),
-        "header_preview": header.hex(),
-        "magic": raw[:9].decode("utf-8", errors="replace"),
-        "version": int.from_bytes(raw[17:21], "little") if len(raw) >= 21 else None,
-    }
+    try:
+        decoded = FmfTacticParser().parse(raw).tactic
+    except ValueError:
+        return {
+            "title": file_name.removesuffix(".fmf"),
+            "slots": [],
+            "size_bytes": len(raw),
+        }
+    definition = TacticDefinition.from_decoded(decoded).to_map()
+    definition["title"] = decoded.name or file_name.removesuffix(".fmf")
+    return definition
 
 
 def rows_to_dicts(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:

@@ -580,14 +580,50 @@ def _compile(clauses: Iterable[FilterClause]) -> tuple[str, dict[str, Any]]:
 
 
 def position_text(player: Mapping[str, Any]) -> str:
-    """Compact position text like ``ST(R)`` or ``D/AM(L)`` mirroring Java ``PositionTextFormatter``."""
-    best = max(POSITION_KEYS, key=lambda key: player.get(_player_position_column(key)) or 0)
-    score = player.get(_player_position_column(best)) or 0
-    if score < 1:
-        return ""
-    sides: dict[str, tuple[str, ...]] = {
-        "L": ("DL", "WBL", "ML", "AML"),
-        "R": ("DR", "WBR", "MR", "AMR"),
-    }
-    side = next((label for label, keys in sides.items() if best in keys), "")
-    return f"{best}({side})" if side else best
+    """Render Java-compatible compact natural-position text."""
+    lines: tuple[tuple[str, tuple[tuple[str | None, str], ...]], ...] = (
+        ("GK", ((None, "goalkeeper"),)),
+        ("D", (("R", "defender_right"), ("L", "defender_left"), ("C", "defender_central"))),
+        ("WB", (("R", "wing_back_right"), ("L", "wing_back_left"))),
+        ("DM", ((None, "defensive_midfielder"),)),
+        ("M", (("R", "midfielder_right"), ("L", "midfielder_left"), ("C", "midfielder_central"))),
+        (
+            "AM",
+            (
+                ("R", "attacking_midfielder_right"),
+                ("L", "attacking_midfielder_left"),
+                ("C", "attacking_midfielder_central"),
+            ),
+        ),
+        ("ST", ((None, "striker"),)),
+    )
+    groups: list[tuple[str, tuple[str, ...]]] = []
+    for abbreviation, positions in lines:
+        active = tuple(side for side, column in positions if int(player.get(column) or 0) >= 15 and side is not None)
+        if any(int(player.get(column) or 0) >= 15 for _side, column in positions):
+            groups.append((abbreviation, active))
+
+    rendered: list[str] = []
+    index = 0
+    slashable = {"D", "WB", "M", "AM"}
+    while index < len(groups):
+        abbreviation, sides = groups[index]
+        end = index + 1
+        while (
+            end < len(groups) and abbreviation in slashable and groups[end][0] in slashable and groups[end][1] == sides
+        ):
+            previous_order = next(i for i, value in enumerate(lines) if value[0] == groups[end - 1][0])
+            current_order = next(i for i, value in enumerate(lines) if value[0] == groups[end][0])
+            if current_order != previous_order + 1:
+                break
+            end += 1
+        names = "/".join(group[0] for group in groups[index:end])
+        if not sides:
+            rendered.append(names)
+        else:
+            side_text = "".join(sides)
+            rendered.append(
+                f"{names}({side_text})" if end - index == 1 or len(sides) == 1 else f"{names} ({side_text})"
+            )
+        index = end
+    return ",".join(rendered)

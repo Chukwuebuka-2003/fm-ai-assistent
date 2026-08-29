@@ -33,7 +33,8 @@ def create_app(database_url: str | None = None, data_directory: Path | None = No
     if data_directory is not None:
         settings.data_directory = data_directory
     database = Database(settings.database_url)
-    backend = SQLiteToolBackend(database, settings.data_directory)
+    web_state = WebState(database, settings.data_directory)
+    backend = SQLiteToolBackend(database, settings.data_directory, web_state=web_state)
     mcp = create_mcp_server(backend)
     apply_java_contract(mcp)
     mcp_app = mcp.streamable_http_app()
@@ -42,7 +43,6 @@ def create_app(database_url: str | None = None, data_directory: Path | None = No
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.data_directory.mkdir(parents=True, exist_ok=True)
         await database.initialize()
-        web_state = WebState(database, settings.data_directory)
         web_state.restore_tactic()
         settings_service = SettingsService(settings.data_directory / "fm-ai-assistent.properties")
         app.state.settings = settings
