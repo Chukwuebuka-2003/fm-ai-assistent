@@ -1,0 +1,881 @@
+{
+  "tools": [
+    {
+      "name": "fm26_get_data_status",
+      "description": "Check which FM26 snapshot is loaded and whether FM has advanced since it was loaded. Call this before decisions when freshness matters.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "probeLive": {
+            "type": "boolean",
+            "description": "Probe the running FM process and live game date. Defaults to true."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_get_recruitment_board",
+      "description": "Get persistent recruitment cases, verified interest, deal stages, quotes and stale evidence.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_compare_players",
+      "description": "Compare 2-8 players by FM Unique ID with both-phase tactic fit, squad improvement, affordability, development outlook, risks and verified recruitment evidence.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "playerUniqueIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Two to eight FM26 UNIQUE_ID/player_unique_id values."
+          },
+          "managingClub": {
+            "type": "string",
+            "description": "Managing club for squad and budget comparison. Defaults to the detected managed club."
+          },
+          "tacticSlot": {
+            "type": "integer",
+            "description": "One-based loaded-tactic slot. Omit to use each player's best slot."
+          }
+        },
+        "required": [
+          "playerUniqueIds"
+        ]
+      }
+    },
+    {
+      "name": "fm26_refresh_data",
+      "description": "Refresh the application's local read-only snapshot from the running FM26 process. This never writes to Football Manager, but replaces the app's cached player, club and competition data.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_create_shortlist_file",
+      "description": "Create an importable FM26 player-shortlist .fmf file after recruitment candidates have been selected. Pass the UNIQUE_ID/player_unique_id values returned by the player and recruitment tools. This creates a shortlist, not a tactic.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "shortlistName": {
+            "type": "string",
+            "description": "Name shown for the shortlist in FM26 and used for the output filename"
+          },
+          "playerUniqueIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "FM26 player UNIQUE_ID values in the desired shortlist order"
+          }
+        },
+        "required": [
+          "shortlistName",
+          "playerUniqueIds"
+        ]
+      }
+    },
+    {
+      "name": "fm26_get_club_context",
+      "description": "Get a club profile, facility ratings, finances and squad snapshot for transfer advice. Facility ratings use FM's 0-20 scale. Money values are raw pounds.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "clubName": {
+            "type": "string",
+            "description": "Club name, for example Feyenoord"
+          },
+          "squadLimit": {
+            "type": "integer",
+            "description": "Maximum squad players to return"
+          }
+        },
+        "required": [
+          "clubName"
+        ]
+      }
+    },
+    {
+      "name": "fm26_update_recruitment_case",
+      "description": "Store user or in-game verified recruitment evidence for a player. This writes only to the local app and overrides heuristic willingness in future decision tools.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "playerUniqueId": {
+            "type": "integer",
+            "description": "FM26 player UNIQUE_ID."
+          },
+          "interestStatus": {
+            "type": "string",
+            "description": "unknown, interested or not_interested."
+          },
+          "dealStage": {
+            "type": "string",
+            "description": "monitoring, bid_submitted, bid_accepted, bid_rejected, contract_negotiation, contract_agreed, contract_rejected, joining_other_club, joined or dismissed."
+          },
+          "quotedFee": {
+            "type": "integer",
+            "description": "Verified or quoted transfer fee in pounds."
+          },
+          "quotedWeeklyWage": {
+            "type": "integer",
+            "description": "Verified or quoted weekly wage in pounds."
+          },
+          "note": {
+            "type": "string",
+            "description": "Short supporting note."
+          },
+          "source": {
+            "type": "string",
+            "description": "user, agent_enquiry, game or heuristic. Defaults to user."
+          },
+          "observedGameDate": {
+            "type": "string",
+            "description": "FM game date when observed, YYYY-MM-DD. Defaults to the current loaded game date even when updating an existing case."
+          },
+          "validUntilGameDate": {
+            "type": "string",
+            "description": "Last FM game date on which this evidence is authoritative, YYYY-MM-DD. Defaults to 30 in-game days after observation."
+          }
+        },
+        "required": [
+          "playerUniqueId"
+        ]
+      }
+    },
+    {
+      "name": "fm26_find_replacements",
+      "description": "Find replacements for an explicitly supplied deployed position or loaded-tactic slot. The tool never guesses the incumbent's position from his highest position rating.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "referencePlayerUniqueId": {
+            "type": "integer",
+            "description": "FM26 UNIQUE_ID of the player to replace or emulate."
+          },
+          "managingClub": {
+            "type": "string",
+            "description": "Managing club. Defaults to the detected managed club."
+          },
+          "maxAge": {
+            "type": "integer",
+            "description": "Maximum candidate age."
+          },
+          "maxAskingPrice": {
+            "type": "integer",
+            "description": "Literal maximum asking price in pounds; it is not silently capped to the club budget."
+          },
+          "minCurrentAbility": {
+            "type": "integer",
+            "description": "Minimum current ability."
+          },
+          "actualPosition": {
+            "type": "string",
+            "description": "Literal deployed position such as DC or AMR. Supply exactly one of actualPosition or tacticSlot."
+          },
+          "tacticSlot": {
+            "type": "integer",
+            "description": "One-based loaded-tactic slot using both phases. Supply exactly one of actualPosition or tacticSlot."
+          },
+          "minimumPositionScore": {
+            "type": "integer",
+            "description": "Minimum ability at the explicit position in every applicable phase. Defaults to 15."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum candidates. Defaults to 8, maximum 30."
+          }
+        },
+        "required": [
+          "referencePlayerUniqueId"
+        ]
+      }
+    },
+    {
+      "name": "fm26_plan_squad_moves",
+      "description": "Model incoming and outgoing players without changing FM26. Returns depth, tactic coverage, known financial effects and unknown inputs before any transfer decision.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "incomingPlayerUniqueIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Incoming FM26 player UNIQUE_ID values."
+          },
+          "outgoingPlayerUniqueIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Outgoing squad player UNIQUE_ID values."
+          },
+          "quotes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fee": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "playerUniqueId": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "weeklyWage": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "fee",
+                "playerUniqueId",
+                "weeklyWage"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Optional verified fee and weekly-wage quotes keyed by player UNIQUE_ID."
+          },
+          "managingClub": {
+            "type": "string",
+            "description": "Managing club. Defaults to the detected managed club."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_get_role_attributes",
+      "description": "Get FM26 positional roles and the primary/secondary attributes that matter for each role. Use this for tactical fit and transfer advice.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "description": "Phase exact filter: In Possession or Out of Possession"
+          },
+          "positionGroup": {
+            "type": "string",
+            "description": "Position group exact filter, for example Striker, Goalkeeper, Defender Central, Midfielder Central"
+          },
+          "roleName": {
+            "type": "string",
+            "description": "Role name contains filter, for example Advanced Forward, Ball-Playing Centre-Back, Goalkeeper"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roles to return"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_get_staff_details",
+      "description": "Get a full FM26 staff profile including authoritative Unique ID, job, CA/PA, reputation, contract, English attributes and all nine calculated coaching-role ratings with their weighted attributes.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Staff name. Exact match is preferred; contains match is used as fallback"
+          },
+          "staffUniqueId": {
+            "type": "integer",
+            "description": "Preferred authoritative FM26 staff_unique_id"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matching staff members to return"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_find_players",
+      "description": "Search FM26 players using the same data available in the UI. Money values are raw pounds.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Player name contains filter"
+          },
+          "gender": {
+            "type": "string",
+            "description": "Gender exact filter: male or female"
+          },
+          "nationality": {
+            "type": "string",
+            "description": "Nationality exact filter"
+          },
+          "playingNation": {
+            "type": "string",
+            "description": "Playing nation exact filter"
+          },
+          "playingCompetition": {
+            "type": "string",
+            "description": "Playing competition exact filter"
+          },
+          "club": {
+            "type": "string",
+            "description": "Club or playing club exact filter"
+          },
+          "ageMin": {
+            "type": "integer",
+            "description": "Minimum age"
+          },
+          "ageMax": {
+            "type": "integer",
+            "description": "Maximum age"
+          },
+          "caMin": {
+            "type": "integer",
+            "description": "Minimum current ability"
+          },
+          "caMax": {
+            "type": "integer",
+            "description": "Maximum current ability"
+          },
+          "paMin": {
+            "type": "integer",
+            "description": "Minimum potential ability"
+          },
+          "paMax": {
+            "type": "integer",
+            "description": "Maximum potential ability"
+          },
+          "askingPriceMax": {
+            "type": "integer",
+            "description": "Maximum asking price in pounds"
+          },
+          "salaryWeeklyMax": {
+            "type": "integer",
+            "description": "Maximum weekly salary in pounds"
+          },
+          "worldReputationMin": {
+            "type": "integer",
+            "description": "Minimum world reputation"
+          },
+          "worldReputationMax": {
+            "type": "integer",
+            "description": "Maximum world reputation"
+          },
+          "transferListed": {
+            "type": "boolean",
+            "description": "Transfer-listed filter. Use true for only transfer-listed players, false for only players not transfer-listed."
+          },
+          "listedForLoan": {
+            "type": "boolean",
+            "description": "Listed-for-loan filter. Use true for only loan-listed players, false for only players not listed for loan."
+          },
+          "transferAgreed": {
+            "type": "boolean",
+            "description": "Transfer-agreed filter. Use true for players who already agreed a future move, false to exclude them."
+          },
+          "futureTransferClub": {
+            "type": "string",
+            "description": "Future transfer destination club exact filter."
+          },
+          "injured": {
+            "type": "boolean",
+            "description": "Injury filter. Use true for only injured players, false for only currently fit players."
+          },
+          "position": {
+            "type": "string",
+            "description": "Position code such as GK, DL, DC, DR, DMC, MC, AML, AMR or ST."
+          },
+          "minimumPositionScore": {
+            "type": "integer",
+            "description": "Minimum position ability, 1-20. Defaults to 15 when position is supplied."
+          },
+          "preferredFoot": {
+            "type": "string",
+            "description": "Preferred stronger foot: left, right or either."
+          },
+          "minimumAttributes": {
+            "type": "object",
+            "description": "Minimum player attributes keyed by MCP column name, for example {PASSING:14, DECISIONS:13}."
+          },
+          "sortBy": {
+            "type": "string",
+            "description": "Sort by pa, ca, asking_price, salary, age or name. Defaults to pa."
+          },
+          "sortDirection": {
+            "type": "string",
+            "description": "Sort direction: asc or desc. Defaults to desc."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Number of matching players to skip. Defaults to 0."
+          },
+          "detailLevel": {
+            "type": "string",
+            "description": "compact or full. Defaults to compact; use full only when attributes are needed."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum players to return"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_optimize_lineup",
+      "description": "Build the globally best unique XI for every slot of the loaded two-phase FM26 tactic. One player can fill only one slot; unfilled slots and disruptive alternatives are explicit.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "managingClub": {
+            "type": "string",
+            "description": "Club name. Defaults to the club managed by the human manager."
+          },
+          "minimumPositionScore": {
+            "type": "integer",
+            "description": "Minimum positional ability in every present tactic phase, 1-20. Defaults to 15."
+          },
+          "includeInjured": {
+            "type": "boolean",
+            "description": "Include injured players in automatic selection. Defaults to false; explicit locks are still honored with a warning."
+          },
+          "unavailablePlayerUniqueIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Player UNIQUE_ID values to exclude from selection."
+          },
+          "lockedAssignments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "playerUniqueId": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "tacticSlot": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              },
+              "required": [
+                "playerUniqueId",
+                "tacticSlot"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Assignments that must be used, each containing tacticSlot and playerUniqueId."
+          },
+          "alternativeLimit": {
+            "type": "integer",
+            "description": "Alternatives per tactic slot. Defaults to 3, maximum 10."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_transfer_shortlist",
+      "description": "Primary recruitment tool. Returns a compact ranked shortlist using squad strength, position and role fit, CA/PA, price, wage, reputation, source club, availability and time at club. Call this before broad player searches or player details.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "managingClub": {
+            "type": "string",
+            "description": "Managing club name, for example Feyenoord"
+          },
+          "position": {
+            "type": "string",
+            "description": "Position: GK, DL, DC, DR, WBL, DMC, WBR, ML, MC, MR, AML, AMC, AMR or ST. Full names also work."
+          },
+          "roleName": {
+            "type": "string",
+            "description": "Optional FM26 role name for attribute fit, for example Ball-Playing Centre-Back."
+          },
+          "phase": {
+            "type": "string",
+            "description": "Role phase: In Possession or Out of Possession. Omit to combine matching phases."
+          },
+          "minimumPositionScore": {
+            "type": "integer",
+            "description": "Minimum position ability 1-20. Defaults to 15 when position is supplied."
+          },
+          "maxAge": {
+            "type": "integer",
+            "description": "Maximum player age. No limit when omitted."
+          },
+          "minCurrentAbility": {
+            "type": "integer",
+            "description": "Minimum current ability. No minimum when omitted."
+          },
+          "minPotentialAbility": {
+            "type": "integer",
+            "description": "Minimum potential ability. No minimum when omitted."
+          },
+          "maxAskingPrice": {
+            "type": "integer",
+            "description": "Maximum asking price in pounds. If omitted, uses the club transfer budget."
+          },
+          "maxWeeklySalary": {
+            "type": "integer",
+            "description": "Maximum current weekly salary in pounds. Omit to score wage fit without excluding players."
+          },
+          "reputationMargin": {
+            "type": "integer",
+            "description": "Extra player reputation above club reputation considered plausible. Defaults to 750."
+          },
+          "minimumTimeAtCurrentClub": {
+            "type": "string",
+            "description": "Minimum time at current club. ISO-8601 period like P1Y or plain days like 365. Defaults to P1Y."
+          },
+          "minimumEstimatedWillingness": {
+            "type": "string",
+            "description": "Minimum estimated willingness: high, medium or low. Defaults to low so eligible players are not silently discarded."
+          },
+          "transferListed": {
+            "type": "boolean",
+            "description": "Transfer-listed filter. true=only listed, false=exclude listed."
+          },
+          "listedForLoan": {
+            "type": "boolean",
+            "description": "Loan-listed filter. true=only loan-listed, false=exclude loan-listed."
+          },
+          "transferAgreed": {
+            "type": "boolean",
+            "description": "Transfer-agreed filter. Defaults to false because agreed players are unavailable."
+          },
+          "injured": {
+            "type": "boolean",
+            "description": "Injury filter. false=fit only, true=injured only, omit=both."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum candidates. Defaults to 8, maximum 30."
+          }
+        },
+        "required": [
+          "managingClub"
+        ]
+      }
+    },
+    {
+      "name": "fm26_recruit_for_tactic_slot",
+      "description": "Recruit for one loaded-tactic slot using both phases, literal hard filters and the projected improvement to a globally re-optimized unique XI.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "tacticSlot": {
+            "type": "integer",
+            "description": "One-based slot in the loaded tactic."
+          },
+          "managingClub": {
+            "type": "string",
+            "description": "Managing club. Defaults to the detected human-managed club."
+          },
+          "minimumPositionScore": {
+            "type": "integer",
+            "description": "Minimum position score in both tactic phases. Defaults to 15."
+          },
+          "maxAge": {
+            "type": "integer",
+            "description": "Maximum candidate age."
+          },
+          "minCurrentAbility": {
+            "type": "integer",
+            "description": "Minimum current ability."
+          },
+          "minPotentialAbility": {
+            "type": "integer",
+            "description": "Minimum potential ability."
+          },
+          "maxAskingPrice": {
+            "type": "integer",
+            "description": "Literal maximum known asking price in pounds. Unknown prices remain explicitly unknown."
+          },
+          "maxWeeklySalary": {
+            "type": "integer",
+            "description": "Maximum current weekly salary in pounds."
+          },
+          "preferredFoot": {
+            "type": "string",
+            "description": "Preferred stronger foot: left, right or either."
+          },
+          "minimumAttributes": {
+            "type": "object",
+            "description": "Minimum visible attributes keyed by MCP column name, for example {PASSING:14}."
+          },
+          "minimumEstimatedWillingness": {
+            "type": "string",
+            "description": "Minimum estimated willingness: high, medium or low. Defaults to low."
+          },
+          "reputationMargin": {
+            "type": "integer",
+            "description": "Player reputation above the club considered plausible. Defaults to 750."
+          },
+          "minimumTimeAtCurrentClub": {
+            "type": "string",
+            "description": "Minimum time at current club, ISO period or plain days. Defaults to P1Y."
+          },
+          "transferListed": {
+            "type": "boolean",
+            "description": "Transfer-listed filter."
+          },
+          "listedForLoan": {
+            "type": "boolean",
+            "description": "Loan-listed filter."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finalists. Defaults to 8, maximum 30."
+          }
+        },
+        "required": [
+          "tacticSlot"
+        ]
+      }
+    },
+    {
+      "name": "fm26_get_staff_coaching_roles",
+      "description": "List the nine FM26 training assignments, their role-specific attribute weights, common mental attributes and the 0-20 quality scale used by staff search results.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_find_clubs",
+      "description": "Find FM26 clubs by name, nation, competition, reputation, facilities and finances. Facility ratings use FM's 0-20 scale. Money values are raw pounds.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Club name contains filter, for example Feyenoord"
+          },
+          "nation": {
+            "type": "string",
+            "description": "Nation exact filter, for example Netherlands"
+          },
+          "competition": {
+            "type": "string",
+            "description": "Competition exact filter, for example Eredivisie"
+          },
+          "reputationMin": {
+            "type": "integer",
+            "description": "Minimum club reputation"
+          },
+          "trainingFacilitiesMin": {
+            "type": "integer",
+            "description": "Minimum training-facilities rating, 0-20"
+          },
+          "youthFacilitiesMin": {
+            "type": "integer",
+            "description": "Minimum youth-facilities rating, 0-20"
+          },
+          "youthCoachingMin": {
+            "type": "integer",
+            "description": "Minimum youth-coaching rating, 0-20"
+          },
+          "youthRecruitmentMin": {
+            "type": "integer",
+            "description": "Minimum youth-recruitment rating, 0-20"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of clubs to return"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_analyze_squad",
+      "description": "Analyze squad depth, both phases of the loaded FM26 tactic, contracts, age, injuries, loans and future transfers. Use this to decide which positions need recruitment before searching for players.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "managingClub": {
+            "type": "string",
+            "description": "Club name. Defaults to the club managed by the human manager."
+          },
+          "minimumPositionScore": {
+            "type": "integer",
+            "description": "Minimum positional ability for a viable option, 1-20. Defaults to 15."
+          },
+          "contractHorizonMonths": {
+            "type": "integer",
+            "description": "Contract-risk horizon in months. Defaults to 12."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_find_staff",
+      "description": "Search FM26 staff by identity, job, club, ability, reputation, contract, salary, attributes and calculated coaching-role stars. Staff attributes use FM's 0-20 scale; money values are raw pounds.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Staff name contains filter"
+          },
+          "gender": {
+            "type": "string",
+            "description": "Gender exact filter: male or female"
+          },
+          "nationality": {
+            "type": "string",
+            "description": "Nationality exact filter"
+          },
+          "club": {
+            "type": "string",
+            "description": "Current club exact filter"
+          },
+          "division": {
+            "type": "string",
+            "description": "Division exact filter"
+          },
+          "job": {
+            "type": "string",
+            "description": "Job exact filter, for example Coach, Scout or Head of Youth Development"
+          },
+          "ageMin": {
+            "type": "integer",
+            "description": "Minimum age"
+          },
+          "ageMax": {
+            "type": "integer",
+            "description": "Maximum age"
+          },
+          "caMin": {
+            "type": "integer",
+            "description": "Minimum current ability"
+          },
+          "caMax": {
+            "type": "integer",
+            "description": "Maximum current ability"
+          },
+          "paMin": {
+            "type": "integer",
+            "description": "Minimum potential ability"
+          },
+          "paMax": {
+            "type": "integer",
+            "description": "Maximum potential ability"
+          },
+          "currentReputationMin": {
+            "type": "integer",
+            "description": "Minimum current reputation"
+          },
+          "worldReputationMin": {
+            "type": "integer",
+            "description": "Minimum world reputation"
+          },
+          "salaryWeeklyMax": {
+            "type": "integer",
+            "description": "Maximum current weekly salary in pounds"
+          },
+          "contractEndFrom": {
+            "type": "string",
+            "description": "Earliest contract end date, ISO-8601 yyyy-MM-dd"
+          },
+          "contractEndTo": {
+            "type": "string",
+            "description": "Latest contract end date, ISO-8601 yyyy-MM-dd"
+          },
+          "minimumAttributes": {
+            "type": "object",
+            "description": "Minimum staff attributes keyed by English snake_case name, for example {judging_player_ability:16, judging_player_potential:17}"
+          },
+          "coachingRole": {
+            "type": "string",
+            "description": "FM26 coaching assignment key, for example attacking_technical, defending_tactical, possession_technical, goalkeeping, fitness or set_pieces"
+          },
+          "minimumCoachingStars": {
+            "type": "number",
+            "description": "Minimum calculated coaching rating from 0.5 to 5 stars. Uses the selected coachingRole, or the staff member's best role when coachingRole is omitted"
+          },
+          "sortBy": {
+            "type": "string",
+            "description": "Sort by ca, pa, age, salary, world_reputation, name, an English staff attribute or a coaching assignment key. Defaults to ca"
+          },
+          "sortDirection": {
+            "type": "string",
+            "description": "Sort direction: asc or desc. Defaults to desc"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Number of matching staff to skip. Defaults to 0"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum staff members to return"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "fm26_get_player_details",
+      "description": "Get full player details including attributes, positions, CA/PA, reputation, contract and club data.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Player name. Exact match is preferred; contains match is used as fallback."
+          },
+          "playerUniqueId": {
+            "type": "integer",
+            "description": "Preferred authoritative FM26 UNIQUE_ID/player_unique_id."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matching players to return"
+          }
+        },
+        "required": []
+      }
+    }
+  ]
+}
