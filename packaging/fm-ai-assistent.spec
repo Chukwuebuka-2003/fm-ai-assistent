@@ -4,6 +4,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 root = Path(SPECPATH).parent
 datas = [(str(root / "src/fm_ai/web/templates"), "fm_ai/web/templates")]
+datas += [(str(root / "src/fm_ai/mcp/java_contract.json"), "fm_ai/mcp")]
 datas += collect_data_files("mcp")
 hiddenimports = collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"))
 hiddenimports += collect_submodules("uvicorn")

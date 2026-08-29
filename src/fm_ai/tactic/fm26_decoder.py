@@ -197,7 +197,7 @@ class DecodedTactic:
         lines.append("### Out of possession")
         for role in self.out_of_possession:
             lines.append(f"- {role.position}: {role.description()}")
-        return "\n".join(lines)
+        return "\n".join(lines) + "\n"
 
 
 @dataclass(frozen=True, slots=True)

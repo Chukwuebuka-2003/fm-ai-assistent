@@ -34,6 +34,12 @@ jobs:
         run: uv run pytest --cov=fm_ai --cov-report=xml --cov-report=term --cov-fail-under=90
       - name: Build desktop executable
         run: uv run pyinstaller --clean --noconfirm packaging/fm-ai-assistent.spec
+      - name: Boot-test desktop executable (Unix)
+        if: runner.os != 'Windows'
+        run: uv run python tests/artifact_smoke.py dist/fm-ai-assistent
+      - name: Boot-test desktop executable (Windows)
+        if: runner.os == 'Windows'
+        run: uv run python tests/artifact_smoke.py dist/fm-ai-assistent.exe
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:

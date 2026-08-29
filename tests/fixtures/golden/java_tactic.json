@@ -1,0 +1,15 @@
+{
+  "internal_name": "4-2-4-press",
+  "resources": ["4-2-4-press.tac"],
+  "name": "4-2-4-press",
+  "tactical_style": "Custom Wing Play",
+  "mentality": "Positive",
+  "passing_directness": "Shorter",
+  "attacking_transition": "Standard",
+  "attacking_width": "Wider",
+  "creative_freedom": "Balanced",
+  "time_wasting": "Standard",
+  "in_possession_first": "Ball-Playing Goalkeeper (Support)",
+  "out_of_possession_first": "Sweeper Keeper (Attack)",
+  "markdown": "Tactical style: Custom Wing Play\nMentality: Positive\n\n### Core team instructions\n- Passing directness: Shorter\n- Attacking transition: Standard\n- Attacking width: Wider\n- Creative freedom: Balanced\n- Time wasting: Standard\n\n### In possession\n- GK: Ball-Playing Goalkeeper (Support)\n\n### Out of possession\n- GK: Sweeper Keeper (Attack)\n"
+}
