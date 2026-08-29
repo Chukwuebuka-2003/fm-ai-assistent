@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import ctypes
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 from fm_ai.memory.reader import ProcessMemoryReader
 from fm_ai.memory.regions import MemoryRegion, ProcessInfo
@@ -85,7 +87,8 @@ class LinuxProcessReader(ProcessMemoryReader):
                 return buffer.raw
         if self._mem_fd is None:
             self._mem_fd = os.open(f"/proc/{self.pid}/mem", os.O_RDONLY)
-        data = os.pread(self._mem_fd, size, address)
+        pread = cast(Callable[[int, int, int], bytes], os.__dict__["pread"])
+        data = pread(self._mem_fd, size, address)
         if len(data) != size:
             raise OSError(f"short read at 0x{address:x}: requested {size}, read {len(data)}")
         return data

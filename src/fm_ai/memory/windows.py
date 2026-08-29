@@ -4,13 +4,14 @@ import ctypes
 import os
 from typing import Any, cast
 
+from fm_ai.memory.reader import ProcessMemoryReader
 from fm_ai.memory.regions import MemoryRegion
 
 PROCESS_QUERY_INFORMATION = 0x0400
 PROCESS_VM_READ = 0x0010
 
 
-class WindowsProcessReader:
+class WindowsProcessReader(ProcessMemoryReader):
     platform = "windows"
 
     def __init__(self, pid: int) -> None:
