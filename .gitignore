@@ -23,3 +23,5 @@ src/main/frontend/index.html
 *.AppImage
 *.msix
 *.db
+.coverage
+htmlcov/
