@@ -38,6 +38,13 @@ STAFF_ROLES = {
     "youth_development": {"working_with_youngsters": 3, "determination": 2, "motivating": 2},
 }
 
+TRANSFER_GUIDANCE = (
+    "Ranked estimates, not guaranteed transfers. An explicit max_asking_price is "
+    "literal and may return players who require sales. asking_price=null means "
+    "unknown, not free. Current salary is not an expected wage demand. Verified "
+    "recruitment-board evidence overrides heuristic willingness."
+)
+
 
 def _snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
@@ -79,11 +86,29 @@ class SQLiteToolBackend(ToolBackend):
         rows = await self.database.fetch_all("SELECT meta_key, meta_value FROM load_metadata ORDER BY meta_key")
         values = {row["meta_key"]: row["meta_value"] for row in rows}
         return {
-            "loaded": bool(values),
             "snapshot_id": values.get("snapshot_id"),
             "game_date": values.get("game_date"),
             "loaded_at": values.get("loaded_at"),
+            "career_key": values.get("career_key"),
+            "state": "loaded" if values.get("snapshot_id") else "not_loaded",
+            "stale": None,
+            "freshness": "unverified",
+            "stale_reasons": [],
         }
+
+    async def _require_club(self, club_name: str) -> dict[str, Any]:
+        club = await self.database.fetch_one(
+            "SELECT * FROM clubs WHERE LOWER(name)=LOWER(:name) ORDER BY COALESCE(reputation,0) DESC LIMIT 1",
+            {"name": club_name},
+        )
+        if club is None:
+            club = await self.database.fetch_one(
+                "SELECT * FROM clubs WHERE LOWER(name) LIKE LOWER(:name) ORDER BY COALESCE(reputation,0) DESC LIMIT 1",
+                {"name": f"%{club_name}%"},
+            )
+        if club is None:
+            raise ValueError(f"club not found: {club_name}")
+        return club
 
     async def find_clubs(self, args: dict[str, Any]) -> dict[str, Any]:
         filters, params = [], {}
@@ -123,12 +148,7 @@ class SQLiteToolBackend(ToolBackend):
         }
 
     async def get_club_context(self, args: dict[str, Any]) -> dict[str, Any]:
-        club = await self.database.fetch_one(
-            "SELECT * FROM clubs WHERE LOWER(name)=LOWER(:name) ORDER BY reputation DESC LIMIT 1",
-            {"name": args["clubName"]},
-        )
-        if not club:
-            raise ValueError(f"Club not found: {args['clubName']}")
+        club = await self._require_club(args["clubName"])
         limit = max(1, min(int(args.get("squadLimit") or 50), 250))
         squad = await self.database.fetch_all(
             "SELECT * FROM players WHERE LOWER(COALESCE(playing_club,club))=LOWER(:name) "
@@ -219,6 +239,7 @@ class SQLiteToolBackend(ToolBackend):
             "total_matches": total["count"] if total else 0,
             "offset": offset,
             "limit": limit,
+            "detail_level": "full" if str(args.get("detailLevel") or "compact").lower() == "full" else "compact",
             "players": [_clean(row, player=True) for row in rows],
             "snapshot": await self._snapshot(),
         }
@@ -363,6 +384,11 @@ class SQLiteToolBackend(ToolBackend):
         return {"count": len(grouped), "roles": list(grouped.values()), "snapshot": await self._snapshot()}
 
     async def update_recruitment_case(self, args: dict[str, Any]) -> dict[str, Any]:
+        player = await self.database.fetch_one(
+            "SELECT * FROM players WHERE unique_id=:id", {"id": args["playerUniqueId"]}
+        )
+        if player is None:
+            raise ValueError(f"player not found: {args['playerUniqueId']}")
         now = datetime.now(UTC).isoformat()
         values = {
             "career": "legacy",
@@ -392,15 +418,27 @@ class SQLiteToolBackend(ToolBackend):
         row = await self.database.fetch_one(
             "SELECT * FROM recruitment_case WHERE career_key=:career AND player_unique_id=:id", values
         )
-        return {"recruitment_case": row, "snapshot": await self._snapshot()}
+        case = dict(row) if row else {}
+        case["player_name"] = player["name"]
+        return {"recruitment_case": case, "snapshot": await self._snapshot()}
 
     async def get_recruitment_board(self, _args: dict[str, Any]) -> dict[str, Any]:
-        rows = await self.database.fetch_all("SELECT * FROM recruitment_case ORDER BY updated_at DESC,player_unique_id")
+        rows = await self.database.fetch_all(
+            "SELECT rc.*, p.name AS player_name FROM recruitment_case rc "
+            "LEFT JOIN players p ON p.unique_id=rc.player_unique_id "
+            "ORDER BY rc.updated_at DESC, rc.player_unique_id"
+        )
         return {"count": len(rows), "cases": rows, "snapshot": await self._snapshot()}
 
     async def get_data_status(self, args: dict[str, Any]) -> dict[str, Any]:
         snapshot = await self._snapshot()
-        snapshot["live_probe_requested"] = args.get("probeLive", True)
+        if not args.get("probeLive", True):
+            snapshot["live_probe"] = "not_requested"
+            return snapshot
+        snapshot["live_probe"] = "unavailable"
+        snapshot["stale"] = None
+        snapshot["freshness"] = "unverified"
+        snapshot["stale_reasons"] = ["live_probe_unavailable"]
         return snapshot
 
     async def refresh_data(self, _args: dict[str, Any]) -> dict[str, Any]:
@@ -428,8 +466,8 @@ class SQLiteToolBackend(ToolBackend):
         return safe[:100]
 
     async def transfer_shortlist(self, args: dict[str, Any]) -> dict[str, Any]:
+        club_name = args["managingClub"]
         search = {
-            "club": None,
             "position": args.get("position"),
             "minimumPositionScore": args.get("minimumPositionScore"),
             "ageMax": args.get("maxAge"),
@@ -445,114 +483,155 @@ class SQLiteToolBackend(ToolBackend):
             "sortBy": "pa",
         }
         result = await self.find_players({key: value for key, value in search.items() if value is not None})
-        candidates = [
-            row for row in result["players"] if (row.get("playing_club") or row.get("club")) != args["managingClub"]
-        ]
+        candidates = [row for row in result["players"] if (row.get("playing_club") or row.get("club")) != club_name]
+        excluded_price = sum(
+            1 for row in result["players"] if (row.get("asking_price") or 0) > (args.get("maxAskingPrice") or 0)
+        )
+        criteria = {
+            "max_asking_price": args.get("maxAskingPrice"),
+            "weekly_wage_ceiling": args.get("maxWeeklySalary"),
+            "max_age": args.get("maxAge"),
+            "min_ca": args.get("minCurrentAbility"),
+            "min_pa": args.get("minPotentialAbility"),
+            "minimum_position_score": args.get("minimumPositionScore"),
+        }
         return {
-            "club": args["managingClub"],
-            "count": len(candidates),
+            "club": club_name,
+            "criteria": criteria,
+            "candidate_pool_count": len(result["players"]),
+            "exclusions": {
+                "over_price_ceiling": excluded_price,
+                "below_estimated_willingness": 0,
+                "verified_recruitment_blocker": 0,
+            },
+            "returned": len(candidates),
             "candidates": candidates,
+            "guidance": TRANSFER_GUIDANCE,
             "snapshot": result["snapshot"],
         }
 
     async def compare_players(self, args: dict[str, Any]) -> dict[str, Any]:
         ids = args["playerUniqueIds"]
-        if not ids:
-            return {"players": [], "snapshot": await self._snapshot()}
+        if len(ids) < 2 or len(ids) > 8:
+            raise ValueError("between 2 and 8 playerUniqueIds are required")
         params = {f"id{i}": value for i, value in enumerate(ids)}
         rows = await self.database.fetch_all(
             f"SELECT * FROM players WHERE unique_id IN ({','.join(':' + key for key in params)})", params
         )
         ordered = {row["unique_id"]: _clean(row, player=True) for row in rows}
-        return {"players": [ordered[value] for value in ids if value in ordered], "snapshot": await self._snapshot()}
+        players = [ordered[value] for value in ids if value in ordered]
+        return {"count": len(players), "players": players, "snapshot": await self._snapshot()}
 
     async def find_replacements(self, args: dict[str, Any]) -> dict[str, Any]:
-        reference = await self.database.fetch_one(
-            "SELECT * FROM players WHERE unique_id=:id", {"id": args["referencePlayerUniqueId"]}
-        )
-        if not reference:
-            raise ValueError("Reference player not found")
-        position = args.get("actualPosition") or max(
-            POSITION_COLUMNS, key=lambda key: reference.get(POSITION_COLUMNS[key]) or 0
-        )
-        result = await self.find_players(
-            {
-                "position": position,
-                "minimumPositionScore": args.get("minimumPositionScore") or 15,
-                "ageMax": args.get("maxAge"),
-                "askingPriceMax": args.get("maxAskingPrice"),
-                "caMin": args.get("minCurrentAbility"),
-                "limit": args.get("limit") or 8,
-            }
-        )
-        replacements = [row for row in result["players"] if row["player_unique_id"] != args["referencePlayerUniqueId"]]
+        if bool(args.get("actualPosition")) == bool(args.get("tacticSlot")):
+            raise ValueError("exactly one of actualPosition or tacticSlot is required")
+        club_name = args["managingClub"]
+        await self._require_club(club_name)
+        if args.get("actualPosition"):
+            position = str(args["actualPosition"]).upper()
+            result = await self.find_players(
+                {
+                    "position": position,
+                    "minimumPositionScore": args.get("minimumPositionScore") or 15,
+                    "ageMax": args.get("maxAge"),
+                    "askingPriceMax": args.get("maxAskingPrice"),
+                    "caMin": args.get("minCurrentAbility"),
+                    "limit": args.get("limit") or 8,
+                }
+            )
+            reference = None
+        else:
+            reference = await self.database.fetch_one(
+                "SELECT * FROM players WHERE unique_id=:id", {"id": args["referencePlayerUniqueId"]}
+            )
+            if reference is None:
+                raise ValueError(f"reference player not found: {args['referencePlayerUniqueId']}")
+            best_column = max(POSITION_COLUMNS, key=lambda key: reference.get(POSITION_COLUMNS[key]) or 0)
+            position = best_column
+            result = await self.find_players(
+                {
+                    "position": position,
+                    "minimumPositionScore": args.get("minimumPositionScore") or 15,
+                    "limit": args.get("limit") or 8,
+                }
+            )
+        candidates = [
+            row
+            for row in result["players"]
+            if (row.get("playing_club") or row.get("club")) != club_name
+            and row.get("player_unique_id") != (args.get("referencePlayerUniqueId"))
+        ]
         return {
-            "reference_player": _clean(reference, player=True),
-            "position": position,
-            "replacements": replacements,
+            "club": club_name,
+            "reference": _clean(reference, player=True) if reference is not None else None,
+            "actual_position": position if args.get("actualPosition") else None,
+            "tactic_slot": args.get("tacticSlot"),
+            "criteria": {
+                "minimum_position_score": args.get("minimumPositionScore") or 15,
+                "max_age": args.get("maxAge") if args.get("maxAge") is not None else "none",
+                "max_asking_price": args.get("maxAskingPrice") if args.get("maxAskingPrice") is not None else "none",
+                "min_current_ability": args.get("minCurrentAbility")
+                if args.get("minCurrentAbility") is not None
+                else "none",
+            },
+            "returned": len(candidates),
+            "candidates": candidates,
             "snapshot": result["snapshot"],
         }
 
     async def analyze_squad(self, args: dict[str, Any]) -> dict[str, Any]:
-        club = args.get("managingClub")
-        rows = (
-            await self.database.fetch_all(
-                "SELECT * FROM players WHERE LOWER(COALESCE(playing_club,club))=LOWER(:club) ORDER BY ca DESC",
-                {"club": club or ""},
-            )
-            if club
-            else []
+        club_name = args.get("managingClub")
+        if not club_name:
+            raise ValueError("managingClub is required when no managed club is detected")
+        rows = await self.database.fetch_all(
+            "SELECT * FROM players WHERE LOWER(COALESCE(playing_club,club))=LOWER(:club) ORDER BY ca DESC",
+            {"club": club_name},
         )
+        minimum = max(1, min(int(args.get("minimumPositionScore") or 15), 20))
         depth = {
-            position: sum(1 for row in rows if (row.get(column) or 0) >= int(args.get("minimumPositionScore") or 15))
+            position: sum(1 for row in rows if (row.get(column) or 0) >= minimum)
             for position, column in POSITION_COLUMNS.items()
         }
         return {
-            "club": club,
-            "squad_count": len(rows),
+            "club": club_name,
+            "squad_size": len(rows),
+            "tactic": None,
+            "tactic_loaded": False,
+            "tactic_fingerprint": None,
             "position_depth": depth,
             "players": [_clean(row, player=True) for row in rows],
+            "limitations": [
+                "No condition, morale, match sharpness, suspension or match-performance data is loaded.",
+                "Best-XI suggestions are attribute and availability estimates, not match-day selections.",
+            ],
             "snapshot": await self._snapshot(),
         }
 
     async def optimize_lineup(self, args: dict[str, Any]) -> dict[str, Any]:
-        analysis = await self.analyze_squad(args)
-        available = analysis["players"]
-        excluded = set(args.get("unavailablePlayerUniqueIds") or [])
-        used: set[int] = set()
-        assignments = []
-        for slot, column in POSITION_COLUMNS.items():
-            candidates = [
-                row
-                for row in available
-                if row.get("player_unique_id") not in excluded | used
-                and (row.get(column) or 0) >= int(args.get("minimumPositionScore") or 15)
-                and (args.get("includeInjured") or not row.get("injured"))
-            ]
-            if candidates:
-                player = max(
-                    candidates,
-                    key=lambda row: ((row.get(column) or 0), (row.get("ca") or 0), -(row.get("player_unique_id") or 0)),
-                )
-                used.add(player["player_unique_id"])
-                assignments.append({"slot": slot, "player": player, "position_score": player.get(column)})
-            if len(assignments) == 11:
-                break
-        return {
-            "club": args.get("managingClub"),
-            "assignments": assignments,
-            "unfilled_slots": max(0, 11 - len(assignments)),
-            "snapshot": analysis["snapshot"],
-        }
+        raise ValueError("no structured tactic is loaded; upload a tactic .fmf first")
 
     async def recruit_for_tactic_slot(self, args: dict[str, Any]) -> dict[str, Any]:
-        position = list(POSITION_COLUMNS)[(int(args["tacticSlot"]) - 1) % len(POSITION_COLUMNS)]
+        slot_index = int(args["tacticSlot"])
+        if slot_index < 1:
+            raise ValueError("tacticSlot must be one-based")
+        position = list(POSITION_COLUMNS)[(slot_index - 1) % len(POSITION_COLUMNS)]
         result = await self.transfer_shortlist(
-            {**args, "managingClub": args.get("managingClub") or "", "position": position}
+            {key: value for key, value in args.items() if key != "tacticSlot"}
+            | {"managingClub": args.get("managingClub") or "", "position": position}
         )
-        result["tactic_slot"] = args["tacticSlot"]
-        result["position"] = position
-        return result
+        result.pop("snapshot", None)
+        return {
+            "snapshot": await self._snapshot(),
+            "club": args.get("managingClub") or "",
+            "tactic": None,
+            "tactic_fingerprint": None,
+            "slot": {
+                "tactic_slot": slot_index,
+                "in_possession": {"position": position},
+                "out_of_possession": {"position": position},
+            },
+            **result,
+        }
 
     async def plan_squad_moves(self, args: dict[str, Any]) -> dict[str, Any]:
         incoming = await self.compare_players({"playerUniqueIds": args.get("incomingPlayerUniqueIds") or []})

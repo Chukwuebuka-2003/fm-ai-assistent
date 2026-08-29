@@ -140,6 +140,7 @@ def _validate_locks(
     players_by_id: Mapping[int, PlayerSnapshot],
     constraints: Constraints,
     warnings: list[str],
+    fit_for: Any,
 ) -> dict[int, Assignment[Any]]:
     locked: dict[int, Assignment[Any]] = {}
     used: set[int] = set()
@@ -158,7 +159,7 @@ def _validate_locks(
         if lock.playerUniqueId in used:
             raise ValueError(f"player is locked to more than one slot: {lock.playerUniqueId}")
         used.add(lock.playerUniqueId)
-        fit: Mapping[str, Any] = {}
+        fit: Mapping[str, Any] = fit_for(player, slot)
         if player.injured:
             warnings.append(f"locked_player_injured:{lock.playerUniqueId}")
         if not is_viable(fit, constraints.minimumPositionScore):
@@ -267,7 +268,7 @@ def optimize(
     safe = (constraints or Constraints.defaults()).normalized()
     players_by_id = _unique_players(players)
     warnings: list[str] = []
-    locked = _validate_locks(slots, players_by_id, safe, warnings)
+    locked = _validate_locks(slots, players_by_id, safe, warnings, fit_for)
     locked_player_ids = {assignment.player.uniqueId for assignment in locked.values()}
     open_slots = [slot for slot in slots if slot.index not in locked]
     eligible = _eligible_players(players_by_id.values(), safe, locked_player_ids)
