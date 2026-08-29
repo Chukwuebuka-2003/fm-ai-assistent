@@ -95,7 +95,15 @@ def verify(executable: Path) -> None:
             process.kill()
             process.wait(timeout=5)
         for suffix in ("", "-shm", "-wal"):
-            (Path(str(database_path) + suffix)).unlink(missing_ok=True)
+            path = Path(str(database_path) + suffix)
+            for attempt in range(10):
+                try:
+                    path.unlink(missing_ok=True)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        break
+                    time.sleep(0.1)
 
 
 if __name__ == "__main__":
