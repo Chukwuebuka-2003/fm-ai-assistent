@@ -31,6 +31,33 @@ def test_imports_h2_data_script_transactionally(tmp_path: Path) -> None:
         assert connection.execute("SELECT unique_id FROM players WHERE id=9").fetchone() == (4294967295,)
 
 
+def test_imports_native_h2_multirow_script_and_preserves_legacy_columns(tmp_path: Path) -> None:
+    source = tmp_path / "native-h2.sql"
+    source.write_text(
+        """
+        CREATE CACHED TABLE "PUBLIC"."FM_ATTRIBUTE"(
+            "ID" BIGINT NOT NULL,
+            "ATTRIBUTE_NAME" CHARACTER VARYING(120),
+            "LEGACY_LABEL" CHARACTER VARYING(120)
+        );
+        INSERT INTO "PUBLIC"."FM_ATTRIBUTE" VALUES
+        (1,'Acceleration','Legacy one'),
+        (2,'Pace','Legacy two');
+        """,
+        encoding="utf-8",
+    )
+    destination = tmp_path / "native.db"
+
+    report = import_h2_script(source, destination)
+
+    assert report.imported == {"fm_attribute": 2}
+    with closing(sqlite3.connect(destination)) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(fm_attribute)")}
+        rows = connection.execute("SELECT attribute_name,legacy_label FROM fm_attribute ORDER BY id").fetchall()
+    assert "legacy_label" in columns
+    assert rows == [("Acceleration", "Legacy one"), ("Pace", "Legacy two")]
+
+
 def test_alembic_upgrade_creates_schema(tmp_path: Path) -> None:
     database = tmp_path / "alembic.db"
     environment = {**os.environ, "FM_AI_DATABASE_URL": f"sqlite:///{database}"}

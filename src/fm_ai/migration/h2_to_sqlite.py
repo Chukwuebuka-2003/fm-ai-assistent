@@ -14,7 +14,11 @@ from fm_ai.db.store import SCHEMA
 
 INSERT_RE = re.compile(
     r'^INSERT\s+INTO\s+(?:"PUBLIC"\.)?"?([A-Za-z0-9_]+)"?\s*'
-    r"\((.*?)\)\s*VALUES\s*\((.*)\)\s*$",
+    r"(?:\((.*?)\))?\s*VALUES\s*(.*)\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+CREATE_RE = re.compile(
+    r'^CREATE\s+(?:CACHED\s+)?TABLE\s+(?:"PUBLIC"\.)?"?([A-Za-z0-9_]+)"?\s*\((.*)\)$',
     re.IGNORECASE | re.DOTALL,
 )
 SUPPORTED_TABLES = {
@@ -103,6 +107,12 @@ def _decode_value(raw: str) -> Any:
         return None
     if upper in {"TRUE", "FALSE"}:
         return upper == "TRUE"
+    typed_string = re.fullmatch(r"(?:DATE|TIMESTAMP(?:\s+WITH\s+TIME\s+ZONE)?)\s+'(.*)'", value, re.IGNORECASE)
+    if typed_string:
+        return typed_string.group(1).replace("''", "'")
+    cast_binary = re.fullmatch(r"CAST\s*\(\s*X'([0-9A-F]*)'\s+AS\s+.*\)", value, re.IGNORECASE | re.DOTALL)
+    if cast_binary:
+        return bytes.fromhex(cast_binary.group(1))
     if value.startswith("'") and value.endswith("'"):
         return value[1:-1].replace("''", "'")
     if upper.startswith("X'") and value.endswith("'"):
@@ -114,6 +124,31 @@ def _decode_value(raw: str) -> Any:
             return float(value)
         except ValueError:
             return value
+
+
+def _h2_schema(statements: list[str]) -> dict[str, list[tuple[str, str]]]:
+    schemas: dict[str, list[tuple[str, str]]] = {}
+    for statement in statements:
+        match = CREATE_RE.match(statement)
+        if not match or match.group(1).lower() not in SUPPORTED_TABLES:
+            continue
+        columns: list[tuple[str, str]] = []
+        for declaration in _split_values(match.group(2)):
+            column = re.match(r'^"([^"]+)"\s+(.+)$', declaration.strip(), re.DOTALL)
+            if not column:
+                continue
+            name, h2_type = column.group(1).lower(), column.group(2).upper()
+            if "BINARY" in h2_type or "BLOB" in h2_type:
+                sqlite_type = "BLOB"
+            elif "CHAR" in h2_type or "TEXT" in h2_type or "DATE" in h2_type or "TIME" in h2_type:
+                sqlite_type = "TEXT"
+            elif "REAL" in h2_type or "DOUBLE" in h2_type or "DECIMAL" in h2_type or "NUMERIC" in h2_type:
+                sqlite_type = "REAL"
+            else:
+                sqlite_type = "INTEGER"
+            columns.append((name, sqlite_type))
+        schemas[match.group(1).lower()] = columns
+    return schemas
 
 
 def import_h2_script(source: Path, destination: Path, *, overwrite: bool = False) -> MigrationReport:
@@ -128,7 +163,15 @@ def import_h2_script(source: Path, destination: Path, *, overwrite: bool = False
     skipped = 0
     try:
         connection.executescript(SCHEMA)
-        for statement in _split_sql(source.read_text(encoding="utf-8")):
+        statements = _split_sql(source.read_text(encoding="utf-8"))
+        source_schema = _h2_schema(statements)
+        for table, source_columns in source_schema.items():
+            available = {str(row[1]).lower() for row in connection.execute(f'PRAGMA table_info("{table}")').fetchall()}
+            for column, sqlite_type in source_columns:
+                if column not in available:
+                    connection.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {sqlite_type}')
+                    available.add(column)
+        for statement in statements:
             match = INSERT_RE.match(statement)
             if not match:
                 skipped += 1
@@ -137,22 +180,35 @@ def import_h2_script(source: Path, destination: Path, *, overwrite: bool = False
             if table not in SUPPORTED_TABLES:
                 skipped += 1
                 continue
-            columns = [part.strip().strip('"').lower() for part in match.group(2).split(",")]
-            values = [_decode_value(part) for part in _split_values(match.group(3))]
-            if len(columns) != len(values):
-                raise ValueError(f"Column/value count mismatch for {table}")
-            available = {str(row[1]).lower() for row in connection.execute(f'PRAGMA table_info("{table}")').fetchall()}
-            selected = [(column, value) for column, value in zip(columns, values, strict=True) if column in available]
-            if not selected:
-                skipped += 1
-                continue
-            names = ",".join(f'"{column}"' for column, _ in selected)
-            placeholders = ",".join("?" for _ in selected)
-            connection.execute(
-                f'INSERT OR REPLACE INTO "{table}" ({names}) VALUES ({placeholders})',
-                [value for _, value in selected],
+            explicit_columns = match.group(2)
+            columns = (
+                [part.strip().strip('"').lower() for part in explicit_columns.split(",")]
+                if explicit_columns
+                else [name for name, _ in source_schema.get(table, [])]
             )
-            imported[table] = imported.get(table, 0) + 1
+            available = {str(row[1]).lower() for row in connection.execute(f'PRAGMA table_info("{table}")').fetchall()}
+            if not columns:
+                columns = [str(row[1]).lower() for row in connection.execute(f'PRAGMA table_info("{table}")')]
+            for raw_row in _split_values(match.group(3)):
+                row = raw_row.strip()
+                if not row.startswith("(") or not row.endswith(")"):
+                    raise ValueError(f"Invalid VALUES row for {table}")
+                values = [_decode_value(part) for part in _split_values(row[1:-1])]
+                if len(columns) != len(values):
+                    raise ValueError(f"Column/value count mismatch for {table}")
+                selected = [
+                    (column, value) for column, value in zip(columns, values, strict=True) if column in available
+                ]
+                if not selected:
+                    skipped += 1
+                    continue
+                names = ",".join(f'"{column}"' for column, _ in selected)
+                placeholders = ",".join("?" for _ in selected)
+                connection.execute(
+                    f'INSERT OR REPLACE INTO "{table}" ({names}) VALUES ({placeholders})',
+                    [value for _, value in selected],
+                )
+                imported[table] = imported.get(table, 0) + 1
         connection.commit()
     except Exception:
         connection.rollback()
@@ -177,8 +233,6 @@ def export_h2_script(h2_base: Path, h2_jar: Path, output: Path, java: str = "jav
         "sa",
         "-script",
         str(output),
-        "-options",
-        "data",
     ]
     completed = subprocess.run(command, capture_output=True, text=True, check=False)
     if completed.returncode:
