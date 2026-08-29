@@ -12,11 +12,15 @@ from fm_ai.linux.game_date import GameDateFinder, day_year_to_date, valid_day_ye
 
 def __getattr__(name: str) -> object:
     # Module-level aliases so callers can keep using ``fm_ai.linux.FmOffsets``
-    # and ``fm_ai.linux.FmMemoryStrings`` after the Java rename.
+    # and ``fm_ai.linux.FmMemoryStrings`` after the Java rename.  Remaining
+    # names resolve lazily from the sibling modules listed in ``__all__``.
     if name == "FmOffsets":
         return _offsets
     if name == "FmMemoryStrings":
         return _strings
+    for module in (_offsets, _strings):
+        if hasattr(module, name):
+            return getattr(module, name)
     raise AttributeError(name)
 
 
