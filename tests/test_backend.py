@@ -368,8 +368,6 @@ async def test_transfer_shortlist_applies_gates(backend: SQLiteToolBackend) -> N
 
 
 async def test_recruit_for_tactic_slot_returns_slot_info(backend: SQLiteToolBackend) -> None:
-    result = await backend.recruit_for_tactic_slot(
-        {"managingClub": "Rival FC", "tacticSlot": 14, "limit": 5}
-    )
+    result = await backend.recruit_for_tactic_slot({"managingClub": "Rival FC", "tacticSlot": 14, "limit": 5})
     assert result["slot"]["tactic_slot"] == 14
     assert result["candidates"]
