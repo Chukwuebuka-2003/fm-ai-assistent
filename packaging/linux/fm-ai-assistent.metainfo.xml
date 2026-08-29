@@ -9,7 +9,7 @@
     <p>FM AI Assistent reads Football Manager 26 data locally and provides squad, lineup, recruitment, tactic, shortlist, and MCP workflows.</p>
   </description>
   <launchable type="desktop-id">fm-ai-assistent.desktop</launchable>
-  <url type="homepage">https://github.com/Chinelonweke/fm-ai-assistent</url>
+  <url type="homepage">https://github.com/Chukwuebuka-2003/fm-ai-assistent</url>
   <provides>
     <binary>fm-ai-assistent</binary>
   </provides>
