@@ -102,8 +102,23 @@ def reference(metadata: Mapping[str, str] | None) -> dict[str, Any]:
         stale=False,
         freshness="loaded",
         stale_reasons=[],
+        fm_pid=_optional_int(metadata.get("fm_pid")),
+        fm_build=metadata.get("fm_build"),
+        players=_optional_int(metadata.get("players_count")) or 0,
+        staff=_optional_int(metadata.get("staff_count")) or 0,
+        clubs=_optional_int(metadata.get("clubs_count")) or 0,
+        competitions=_optional_int(metadata.get("competitions_count")) or 0,
     )
     return status.to_map()
+
+
+def _optional_int(raw: str | None) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
 
 
 def status(metadata: Mapping[str, str] | None, probe_live: bool = True) -> dict[str, Any]:
