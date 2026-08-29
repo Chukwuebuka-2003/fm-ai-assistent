@@ -188,14 +188,10 @@ def test_profile_similarity_bounds() -> None:
 
 def test_resolve_output_directory_falls_back_when_first_unwritable(tmp_path: Path) -> None:
     blocked = tmp_path / "blocked"
-    blocked.mkdir()
-    blocked.chmod(0o500)
-    try:
-        fallback = tmp_path / "fallback"
-        resolved = resolve_output_directory([blocked / "shortlists", fallback])
-        assert resolved == fallback
-    finally:
-        blocked.chmod(0o700)
+    blocked.write_text("not a directory")
+    fallback = tmp_path / "fallback"
+    resolved = resolve_output_directory([blocked / "shortlists", fallback])
+    assert resolved == fallback
 
 
 def test_parse_willingness_none_falls_back() -> None:

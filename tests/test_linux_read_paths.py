@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -127,6 +128,7 @@ def test_close_without_mem_fd_is_noop() -> None:
     reader.close()  # idempotent
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="requires the Linux process_vm_readv kernel API")
 def test_real_kernel_read_of_self_pid() -> None:
     """Integration: read our own process memory through the real kernel path."""
     import os

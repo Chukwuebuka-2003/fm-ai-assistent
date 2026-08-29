@@ -26,15 +26,11 @@ def test_resolve_uses_first_writable_candidate(tmp_path: Path) -> None:
 
 def test_resolve_skips_unwritable_candidates(tmp_path: Path) -> None:
     blocked = tmp_path / "blocked"
-    blocked.mkdir()
-    blocked.chmod(0o500)
+    blocked.write_text("not a directory")
     fallback = tmp_path / "fallback"
-    try:
-        resolved = resolve_output_directory([blocked / "shortlists", fallback])
-        assert resolved == fallback
-        assert fallback.exists()
-    finally:
-        blocked.chmod(0o700)
+    resolved = resolve_output_directory([blocked / "shortlists", fallback])
+    assert resolved == fallback
+    assert fallback.exists()
 
 
 def test_resolve_creates_deep_directories(tmp_path: Path) -> None:
@@ -49,10 +45,6 @@ def test_resolve_raises_when_nothing_is_writable(tmp_path: Path, monkeypatch: py
 
     monkeypatch.setattr(paths_module, "preferred_paths", lambda: [])
     blocked = tmp_path / "blocked"
-    blocked.mkdir()
-    blocked.chmod(0o500)
-    try:
-        with pytest.raises(RuntimeError, match="No writable"):
-            resolve_output_directory([blocked / "shortlists"])
-    finally:
-        blocked.chmod(0o700)
+    blocked.write_text("not a directory")
+    with pytest.raises(RuntimeError, match="No writable"):
+        resolve_output_directory([blocked / "shortlists"])

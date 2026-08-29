@@ -95,6 +95,10 @@ def resolve_output_directory(existing: Iterable[Path] | None = None) -> Path:
         seen.add(candidate)
         try:
             candidate.mkdir(parents=True, exist_ok=True)
+            probe = candidate / f".fm-ai-write-test-{os.getpid()}"
+            with probe.open("xb"):
+                pass
+            probe.unlink()
             return candidate
         except OSError:
             continue
