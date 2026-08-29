@@ -1,0 +1,7 @@
+{% if snapshot.loaded %}
+<span class="badge dot" title="Loaded from FM26 at {{ snapshot.loaded_at }}">Loaded</span>
+<span class="muted">{{ snapshot.players }} players · {{ snapshot.clubs }} clubs · game {{ snapshot.game_date or '—' }}</span>
+{% else %}
+<span class="badge warn dot">Not loaded</span>
+<span class="muted">Run FM26 and select <strong>Load data</strong> to populate the database.</span>
+{% endif %}

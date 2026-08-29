@@ -1,0 +1,20 @@
+<table class="data-grid">
+  <thead>
+    <tr>{% for column, label in columns %}<th class="{% if column in money_columns %}money{% elif column in numeric_columns %}number{% endif %}">{{ label }}</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+    {% if rows %}
+      {% for row in rows %}
+        <tr class="row-detail" data-open-dialog="staff-{{ row.unique_id }}">
+          {% for column, label in columns %}
+            <td class="{% if column in money_columns %}money{% elif column in numeric_columns %}number{% endif %}">
+              {% if column in money_columns %}{{ cell(row, column) }}{% else %}{{ row[column] if row[column] is not none else '—' }}{% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+    {% else %}
+      <tr><td colspan="{{ columns|length }}" class="empty">No staff match these filters.</td></tr>
+    {% endif %}
+  </tbody>
+</table>

@@ -1,0 +1,9 @@
+{% if managed_club.available %}
+  <span class="badge dot">{{ managed_club.state }}</span>
+  <span class="muted">Managed club {{ managed_club.club_name }} — include in AI chats: {{ 'yes' if managed_club.include_in_chats else 'no' }}.</span>
+{% elif managed_club.message %}
+  <span class="badge warn dot">{{ managed_club.state }}</span>
+  <span class="muted">{{ managed_club.message }}</span>
+{% else %}
+  <span class="badge muted">uninitialised</span>
+{% endif %}

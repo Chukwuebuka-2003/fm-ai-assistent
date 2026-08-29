@@ -1,0 +1,61 @@
+{% extends "page.html" %}
+{% block page_content %}
+<div class="grid cols-3">
+  <div class="stat"><span class="stat-label">Snapshot</span><span class="stat-value">{{ snapshot.snapshot_id or '—' }}</span></div>
+  <div class="stat"><span class="stat-label">Game date</span><span class="stat-value">{{ snapshot.game_date or '—' }}</span></div>
+  <div class="stat"><span class="stat-label">Loaded at</span><span class="stat-value">{{ snapshot.loaded_at or '—' }}</span></div>
+  <div class="stat"><span class="stat-label">Players</span><span class="stat-value">{{ snapshot.players }}</span></div>
+  <div class="stat"><span class="stat-label">Staff</span><span class="stat-value">{{ snapshot.staff }}</span></div>
+  <div class="stat"><span class="stat-label">Clubs</span><span class="stat-value">{{ snapshot.clubs }}</span></div>
+  <div class="stat"><span class="stat-label">Competitions</span><span class="stat-value">{{ snapshot.competitions }}</span></div>
+  <div class="stat"><span class="stat-label">FM process</span><span class="stat-value">{{ 'running' if snapshot.fm_process_running else 'not detected' }}</span></div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Managed club</h2>
+    <span class="badge {% if managed_club.available %}dot{% else %}warn dot{% endif %}">
+      {{ managed_club.state }}
+    </span>
+  </div>
+  {% if managed_club.available %}
+    <dl class="kv">
+      <dt>Club</dt><dd><strong>{{ managed_club.club_name }}</strong></dd>
+      <dt>Competition</dt><dd>{{ managed_club.competition or '—' }}</dd>
+      <dt>Nation</dt><dd>{{ managed_club.nation or '—' }}</dd>
+      <dt>Manager</dt><dd>{{ managed_club.manager_name or '—' }}</dd>
+      <dt>Include in AI chats</dt>
+      <dd>
+        <form hx-post="/managed-club/toggle" hx-target="#managed-club-status" hx-swap="innerHTML" style="display:inline">
+          <input type="hidden" name="enabled" value="{{ 'false' if managed_club.include_in_chats else 'true' }}">
+          <button class="btn {% if managed_club.include_in_chats %}primary{% else %}subtle{% endif %}">
+            {{ 'Enabled' if managed_club.include_in_chats else 'Disabled' }}
+          </button>
+        </form>
+      </dd>
+    </dl>
+  {% else %}
+    <p class="empty-state">{{ managed_club.message or 'No managed club detected yet.' }}</p>
+  {% endif %}
+  <div id="managed-club-status"></div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Tactic</h2>
+    <span class="badge {% if tactic.active %}dot{% else %}muted{% endif %}">
+      {{ 'active' if tactic.active else 'idle' }}
+    </span>
+  </div>
+  {% if tactic.title %}
+    <dl class="kv">
+      <dt>Title</dt><dd><strong>{{ tactic.title }}</strong></dd>
+      <dt>File</dt><dd>{{ tactic.file_name }}</dd>
+      <dt>Fingerprint</dt><dd><code>{{ tactic.fingerprint[:12] }}…</code></dd>
+    </dl>
+    <p class="muted">Upload or replace the tactic from the <a href="/tactic">Tactic</a> page.</p>
+  {% else %}
+    <p class="empty-state">Upload a <code>.fmf</code> file on the <a href="/tactic">Tactic</a> page to add FM26 tactic context to AI chats.</p>
+  {% endif %}
+</div>
+{% endblock %}

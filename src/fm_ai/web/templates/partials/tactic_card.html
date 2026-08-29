@@ -1,0 +1,27 @@
+{% if tactic.title %}
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">{{ tactic.title }}</h2>
+      <span class="badge {% if tactic.enabled %}dot{% else %}muted{% endif %}">
+        {{ 'included in AI chats' if tactic.enabled else 'excluded from AI chats' }}
+      </span>
+    </div>
+    <dl class="kv">
+      <dt>File</dt><dd>{{ tactic.file_name }}</dd>
+      <dt>Fingerprint</dt><dd><code>{{ tactic.fingerprint[:16] }}…</code></dd>
+      <dt>Version</dt><dd>{{ tactic.version }}</dd>
+      {% if tactic.definition and tactic.definition.magic %}
+        <dt>Magic</dt><dd><code>{{ tactic.definition.magic }}</code></dd>
+      {% endif %}
+    </dl>
+    <form hx-post="/tactic/toggle" hx-target="#tactic-status" hx-swap="innerHTML" style="margin-top:8px">
+      <input type="hidden" name="enabled" value="{{ 'false' if tactic.enabled else 'true' }}">
+      <button class="btn {% if tactic.enabled %}danger{% else %}primary{% endif %}">
+        {{ 'Exclude from AI chats' if tactic.enabled else 'Include in AI chats' }}
+      </button>
+      <button class="btn" formaction="/tactic/clear" formmethod="post">Clear tactic</button>
+    </form>
+  </div>
+{% else %}
+  <p class="empty-state">Upload an <code>.fmf</code> tactic to share tactical context with the AI assistants.</p>
+{% endif %}

@@ -1,0 +1,15 @@
+{% if error %}
+  <p class="badge danger">{{ error }}</p>
+{% endif %}
+<div class="chat-log" data-chat-log aria-live="polite"></div>
+<form class="chat-form" data-chat-stream data-provider="{{ provider }}" data-conversation="{{ conversation_id }}">
+  {% if player %}
+    <input type="hidden" name="player_unique_id" value="{{ player.unique_id }}">
+    <p class="muted">Focused on {{ player.name }} ({{ player.club or 'free agent' }}).</p>
+  {% endif %}
+  <textarea name="prompt" rows="4" placeholder="Ask about this {% if player %}player{% else %}topic{% endif %}…"></textarea>
+  <div class="toolbar">
+    <button class="btn primary" type="submit" data-chat-send>Send</button>
+    <button class="btn" type="button" data-chat-stop disabled>Stop</button>
+  </div>
+</form>
