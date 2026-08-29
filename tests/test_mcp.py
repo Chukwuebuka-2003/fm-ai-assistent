@@ -67,5 +67,5 @@ def test_streamable_http_lists_exact_tools_and_typed_schemas(tmp_path):
         "playerUniqueIds",
     ]
     assert schemas["fm26_get_club_context"]["required"] == ["clubName"]
-    assert schemas["fm26_find_staff"]["properties"]["minimumCoachingStars"]["anyOf"][0]["type"] == "number"
-    assert schemas["fm26_plan_squad_moves"]["properties"]["quotes"]["anyOf"][0]["type"] == "array"
+    assert schemas["fm26_find_staff"]["properties"]["minimumCoachingStars"]["type"] == "number"
+    assert schemas["fm26_plan_squad_moves"]["properties"]["quotes"]["type"] == "array"

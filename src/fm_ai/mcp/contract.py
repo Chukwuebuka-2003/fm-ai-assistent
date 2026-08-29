@@ -31,3 +31,4 @@ def apply_java_contract(server: FastMCP) -> None:
         registered_tool = registered[tool["name"]]
         registered_tool.description = tool.get("description", "")
         registered_tool.parameters = tool["inputSchema"]
+        registered_tool.output_schema = None

@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fm_ai.config import Settings
 from fm_ai.db.store import Database
 from fm_ai.mcp.backend import SQLiteToolBackend
+from fm_ai.mcp.contract import apply_java_contract
 from fm_ai.mcp.server import create_mcp_server
 from fm_ai.web.providers import ProviderRegistry
 from fm_ai.web.routes import router as web_router
@@ -34,6 +35,7 @@ def create_app(database_url: str | None = None, data_directory: Path | None = No
     database = Database(settings.database_url)
     backend = SQLiteToolBackend(database, settings.data_directory)
     mcp = create_mcp_server(backend)
+    apply_java_contract(mcp)
     mcp_app = mcp.streamable_http_app()
 
     @asynccontextmanager
