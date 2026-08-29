@@ -32,7 +32,10 @@ class SettingsService:
     def load(self) -> Settings:
         parser = configparser.ConfigParser()
         if self.path.exists():
-            parser.read(self.path, encoding="utf-8")
+            try:
+                parser.read(self.path, encoding="utf-8")
+            except configparser.Error:
+                return Settings(currency=DEFAULT_CURRENCY, settings_path=self.path)
         currency = parser.get("fm-ai-assistent", "currency", fallback=DEFAULT_CURRENCY).upper()
         if currency not in CURRENCIES:
             currency = DEFAULT_CURRENCY
