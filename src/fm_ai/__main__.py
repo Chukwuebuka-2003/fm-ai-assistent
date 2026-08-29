@@ -3,6 +3,7 @@ import webbrowser
 
 import uvicorn
 
+from fm_ai.app import create_app
 from fm_ai.config import Settings
 
 
@@ -17,7 +18,7 @@ def main() -> None:
     settings.validate_binding(args.allow_external)
     if not args.no_browser:
         webbrowser.open(f"http://{settings.host}:{settings.port}")
-    uvicorn.run("fm_ai.app:create_app", factory=True, host=settings.host, port=settings.port)
+    uvicorn.run(create_app(settings.database_url), host=settings.host, port=settings.port)
 
 
 if __name__ == "__main__":
