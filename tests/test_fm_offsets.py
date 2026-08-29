@@ -1,6 +1,5 @@
 """FM-offset helpers — table RVA, human-manager RVA, scoring on a fake reader."""
 
-
 import pytest
 
 from fm_ai.linux.offsets import (

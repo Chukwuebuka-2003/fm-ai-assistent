@@ -41,6 +41,8 @@ def create_mcp_server(backend: ToolBackend | None = None) -> FastMCP[None]:
                 "localhost",
                 "localhost:8080",
                 "testserver",
+                "127.0.0.1:*",
+                "localhost:*",
             ],
             allowed_origins=["http://127.0.0.1:8080", "http://localhost:8080"],
         ),

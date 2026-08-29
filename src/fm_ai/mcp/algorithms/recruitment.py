@@ -7,6 +7,7 @@ the validation gates, ``Willingness`` enum semantics, ``decisionScore``
 formula and the evidence-based ``excludesCandidate`` /
 ``verifiedInterest`` overrides.
 """
+
 from __future__ import annotations
 
 import re
@@ -35,9 +36,7 @@ DEAL_STAGES: frozenset[str] = frozenset(
 
 SOURCES: frozenset[str] = frozenset({"user", "agent_enquiry", "game", "heuristic"})
 
-EXCLUDED_DEAL_STAGES: frozenset[str] = frozenset(
-    {"contract_rejected", "joining_other_club", "joined", "dismissed"}
-)
+EXCLUDED_DEAL_STAGES: frozenset[str] = frozenset({"contract_rejected", "joining_other_club", "joined", "dismissed"})
 
 DEFAULT_VALID_DAYS = 30
 SOURCE_CLUB_REPUTATION_MARGIN = 750
@@ -123,9 +122,7 @@ def parse_period(raw: str | None, fallback_years: int) -> Any:
     upper = candidate.upper()
     match = re.fullmatch(r"P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?", upper)
     if not match or not any(match.groups()):
-        raise ValueError(
-            "minimumTimeAtCurrentClub must be an ISO period such as P1Y or plain days"
-        )
+        raise ValueError("minimumTimeAtCurrentClub must be an ISO period such as P1Y or plain days")
     years = int(match.group(1) or 0)
     months = int(match.group(2) or 0)
     weeks = int(match.group(3) or 0)
@@ -153,10 +150,7 @@ def excludes_candidate(evidence: Mapping[str, Any] | None) -> bool:
 def verified_interest(evidence: Mapping[str, Any] | None) -> bool:
     if not evidence:
         return False
-    return (
-        evidence.get("interest_status") == "interested"
-        and evidence.get("source") != "heuristic"
-    )
+    return evidence.get("interest_status") == "interested" and evidence.get("source") != "heuristic"
 
 
 def validate_recruitment_case_update(
@@ -308,11 +302,7 @@ def decision_score(
     position = _clamp(position_score_value / 20.0)
     ca_norm = _clamp(ca / 200.0)
     future_quality = _clamp(pa / 200.0)
-    improvement = (
-        1.0
-        if benchmark_ca <= 0
-        else _clamp((ca - benchmark_ca + 25.0) / 50.0)
-    )
+    improvement = 1.0 if benchmark_ca <= 0 else _clamp((ca - benchmark_ca + 25.0) / 50.0)
     growth = _clamp((pa - ca) / 50.0)
     age = age_score(player)
     price = (
@@ -324,16 +314,8 @@ def decision_score(
         if price_cap <= 0
         else _clamp(1.0 - asking_price / price_cap)
     )
-    wage = (
-        1.0
-        if salary == 0
-        else 0.35
-        if wage_ceiling <= 0
-        else _clamp(wage_ceiling / salary)
-    )
-    willingness_score = (
-        1.0 if willingness == Willingness.HIGH else 0.6 if willingness == Willingness.MEDIUM else 0.25
-    )
+    wage = 1.0 if salary == 0 else 0.35 if wage_ceiling <= 0 else _clamp(wage_ceiling / salary)
+    willingness_score = 1.0 if willingness == Willingness.HIGH else 0.6 if willingness == Willingness.MEDIUM else 0.25
     if role_fit_score is not None:
         return _round1(
             position * 15
@@ -377,9 +359,7 @@ def decision_score_components(
     position = _clamp(position_score_value / 20.0)
     ca_norm = _clamp(ca / 200.0)
     future_quality = _clamp(pa / 200.0)
-    improvement = (
-        1.0 if benchmark_ca <= 0 else _clamp((ca - benchmark_ca + 25.0) / 50.0)
-    )
+    improvement = 1.0 if benchmark_ca <= 0 else _clamp((ca - benchmark_ca + 25.0) / 50.0)
     growth = _clamp((pa - ca) / 50.0)
     age = age_score(player)
     price = (
@@ -391,16 +371,8 @@ def decision_score_components(
         if price_cap <= 0
         else _clamp(1.0 - asking_price / price_cap)
     )
-    wage = (
-        1.0
-        if salary == 0
-        else 0.35
-        if wage_ceiling <= 0
-        else _clamp(wage_ceiling / salary)
-    )
-    willingness_score = (
-        1.0 if willingness == Willingness.HIGH else 0.6 if willingness == Willingness.MEDIUM else 0.25
-    )
+    wage = 1.0 if salary == 0 else 0.35 if wage_ceiling <= 0 else _clamp(wage_ceiling / salary)
+    willingness_score = 1.0 if willingness == Willingness.HIGH else 0.6 if willingness == Willingness.MEDIUM else 0.25
     has_role = role_fit_score is not None
     components: dict[str, float] = {
         "position": _round1(position * (15 if has_role else 20)),

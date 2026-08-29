@@ -1,6 +1,5 @@
 """Port of Java ``StaffRoleRatingCalculatorTest``."""
 
-
 from fm_ai.staff.attributes import ALL as STAFF_ATTRIBUTES
 from fm_ai.staff.rating import DictStaffSnapshot, StaffRoleRatingCalculator, quality, rating_for, ratings
 

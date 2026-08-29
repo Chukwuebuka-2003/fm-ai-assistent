@@ -6,6 +6,7 @@ Python port we surface the cached metadata recorded at load time and provide
 ``status(probeLive)`` / ``refresh()`` shims that match the return-shape
 contract documented in the master delegation summary.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -13,9 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-DEFAULT_STALE_REASONS: tuple[str, ...] = (
-    "no_loaded_snapshot",
-)
+DEFAULT_STALE_REASONS: tuple[str, ...] = ("no_loaded_snapshot",)
 
 DEFAULT_FRESHNESS: tuple[str, ...] = (
     "loaded",

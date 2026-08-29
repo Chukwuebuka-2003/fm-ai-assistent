@@ -14,6 +14,7 @@ is numeric — when any weight's attribute is missing, the role is
 roles whose attributes cannot be resolved yield ``None`` instead of a 0
 rating.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping

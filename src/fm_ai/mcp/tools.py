@@ -5,6 +5,7 @@ Each method is a properly-annotated ``async`` function so FastMCP renders
 The dispatcher (``ToolSet``) routes each invocation to the matching
 ``ToolBackend`` method.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -33,9 +34,7 @@ from fm_ai.mcp.schema import (
 # Literal aliases — exported so FastMCP emits a closed enum in the JSON Schema.
 # ---------------------------------------------------------------------------
 
-ClubName = Annotated[
-    str, Field(min_length=1, description="Club name (exact match, case-insensitive).")
-]
+ClubName = Annotated[str, Field(min_length=1, description="Club name (exact match, case-insensitive).")]
 
 ShortListName = Annotated[
     str,
@@ -50,9 +49,7 @@ Name = Annotated[str, Field(description="Name contains filter (case-insensitive)
 
 Nation = Annotated[str, Field(description="Nation exact filter (case-insensitive).")]
 Competition = Annotated[str, Field(description="Competition exact filter (case-insensitive).")]
-ReputationMin = Annotated[
-    int, Field(ge=0, le=20_000, description="Minimum club reputation.")
-]
+ReputationMin = Annotated[int, Field(ge=0, le=20_000, description="Minimum club reputation.")]
 FacilitiesMin = Annotated[
     int,
     Field(ge=0, le=20, description="Minimum facility rating on the FM 0-20 scale."),
@@ -76,34 +73,22 @@ SquadLimit = Annotated[
         description="Maximum squad players to return.",
     ),
 ]
-PlayerUniqueId = Annotated[
-    int, Field(ge=1, description="FM26 player UNIQUE_ID (player_unique_id).")
-]
-StaffUniqueId = Annotated[
-    int, Field(ge=1, description="FM26 staff UNIQUE_ID (staff_unique_id).")
-]
+PlayerUniqueId = Annotated[int, Field(ge=1, description="FM26 player UNIQUE_ID (player_unique_id).")]
+StaffUniqueId = Annotated[int, Field(ge=1, description="FM26 staff UNIQUE_ID (staff_unique_id).")]
 AgeMin = Annotated[int, Field(ge=10, le=60, description="Minimum age.")]
 AgeMax = Annotated[int, Field(ge=10, le=60, description="Maximum age.")]
 CaMin = Annotated[int, Field(ge=0, le=200, description="Minimum current ability.")]
 PaMin = Annotated[int, Field(ge=0, le=200, description="Minimum potential ability.")]
 CaMax = Annotated[int, Field(ge=0, le=200, description="Maximum current ability.")]
 PaMax = Annotated[int, Field(ge=0, le=200, description="Maximum potential ability.")]
-AskingPriceMax = Annotated[
-    int, Field(ge=0, description="Maximum known asking price in pounds.")
-]
-SalaryWeeklyMax = Annotated[
-    int, Field(ge=0, description="Maximum weekly salary in pounds.")
-]
-ReputationRange = Annotated[
-    int, Field(ge=0, le=20_000, description="Reputation threshold on the FM scale.")
-]
+AskingPriceMax = Annotated[int, Field(ge=0, description="Maximum known asking price in pounds.")]
+SalaryWeeklyMax = Annotated[int, Field(ge=0, description="Maximum weekly salary in pounds.")]
+ReputationRange = Annotated[int, Field(ge=0, le=20_000, description="Reputation threshold on the FM scale.")]
 IsoDate = Annotated[str, Field(description="ISO-8601 date in yyyy-MM-dd.")]
 CoachingRole = Annotated[
     str,
     Field(
-        description="FM26 coaching assignment key. One of: "
-        + ", ".join(role.key for role in ROLES)
-        + ".",
+        description="FM26 coaching assignment key. One of: " + ", ".join(role.key for role in ROLES) + ".",
     ),
 ]
 MinimumCoachingStars = Annotated[
@@ -126,15 +111,10 @@ StaffAttributes = Annotated[
 PlayerAttributes = Annotated[
     dict[str, int],
     Field(
-        description=(
-            "Minimum player attributes keyed by MCP column name, "
-            "for example {PASSING:14, DECISIONS:13}."
-        ),
+        description=("Minimum player attributes keyed by MCP column name, for example {PASSING:14, DECISIONS:13}."),
     ),
 ]
-Offset = Annotated[
-    int, Field(default=0, ge=0, description="Number of matches to skip.")
-]
+Offset = Annotated[int, Field(default=0, ge=0, description="Number of matches to skip.")]
 TransferShortlistLimit = Annotated[
     int,
     Field(
@@ -144,9 +124,7 @@ TransferShortlistLimit = Annotated[
         description="Maximum candidates. Defaults to 8, maximum 30.",
     ),
 ]
-GenericLimit = Annotated[
-    int, Field(default=8, ge=1, le=30, description="Maximum items to return.")
-]
+GenericLimit = Annotated[int, Field(default=8, ge=1, le=30, description="Maximum items to return.")]
 AlternativeLimit = Annotated[
     int,
     Field(
@@ -156,9 +134,7 @@ AlternativeLimit = Annotated[
         description="Alternatives per tactic slot. Defaults to 3, maximum 10.",
     ),
 ]
-ContractHorizon = Annotated[
-    int, Field(default=12, ge=1, le=60, description="Contract-risk horizon in months.")
-]
+ContractHorizon = Annotated[int, Field(default=12, ge=1, le=60, description="Contract-risk horizon in months.")]
 PlayerUniqueIdsArg = Annotated[
     list[int],
     Field(
@@ -168,15 +144,11 @@ PlayerUniqueIdsArg = Annotated[
 ]
 LockedAssignmentsArg = Annotated[
     list[LockedAssignment],
-    Field(
-        description="Assignments that must be used, each containing tacticSlot and playerUniqueId."
-    ),
+    Field(description="Assignments that must be used, each containing tacticSlot and playerUniqueId."),
 ]
 QuotesArg = Annotated[
     list[PlayerQuote],
-    Field(
-        description="Optional verified fee and weekly-wage quotes keyed by player UNIQUE_ID."
-    ),
+    Field(description="Optional verified fee and weekly-wage quotes keyed by player UNIQUE_ID."),
 ]
 PositionLiteral = Literal[
     "GK",
@@ -196,38 +168,18 @@ PositionLiteral = Literal[
 ]
 PositionCode = Annotated[
     PositionLiteral,
-    Field(
-        description=(
-            "Position code such as GK, DL, DC, DR, WBL, DMC, MC, AML, AMR or ST. Full names also work."
-        )
-    ),
+    Field(description=("Position code such as GK, DL, DC, DR, WBL, DMC, MC, AML, AMR or ST. Full names also work.")),
 ]
-MinimumPositionScore = Annotated[
-    int, Field(default=15, ge=1, le=20, description="Minimum positional ability 1-20.")
-]
-TacticSlot = Annotated[
-    int, Field(ge=1, description="One-based slot in the loaded tactic.")
-]
+MinimumPositionScore = Annotated[int, Field(default=15, ge=1, le=20, description="Minimum positional ability 1-20.")]
+TacticSlot = Annotated[int, Field(ge=1, description="One-based slot in the loaded tactic.")]
 Period = Annotated[
     str,
-    Field(
-        description=(
-            "ISO-8601 period like P1Y or plain days like 365. Defaults to P1Y when omitted."
-        )
-    ),
+    Field(description=("ISO-8601 period like P1Y or plain days like 365. Defaults to P1Y when omitted.")),
 ]
-FutureTransferClub = Annotated[
-    str, Field(description="Future transfer destination club exact filter.")
-]
-PlayingNation = Annotated[
-    str, Field(description="Playing nation exact filter (case-insensitive).")
-]
-PlayingCompetition = Annotated[
-    str, Field(description="Playing competition exact filter (case-insensitive).")
-]
-ClubOrPlayingClub = Annotated[
-    str, Field(description="Club or playing club exact filter (case-insensitive).")
-]
+FutureTransferClub = Annotated[str, Field(description="Future transfer destination club exact filter.")]
+PlayingNation = Annotated[str, Field(description="Playing nation exact filter (case-insensitive).")]
+PlayingCompetition = Annotated[str, Field(description="Playing competition exact filter (case-insensitive).")]
+ClubOrPlayingClub = Annotated[str, Field(description="Club or playing club exact filter (case-insensitive).")]
 Note = Annotated[str, Field(description="Short supporting note.", max_length=2048)]
 
 
@@ -469,9 +421,7 @@ class ToolSet:
     ) -> dict[str, Any]:
         return await self.backend.call(
             "fm26_get_role_attributes",
-            _drop_none(
-                {"phase": phase, "positionGroup": positionGroup, "roleName": roleName, "limit": limit}
-            ),
+            _drop_none({"phase": phase, "positionGroup": positionGroup, "roleName": roleName, "limit": limit}),
         )
 
     async def fm26_transfer_shortlist(
@@ -541,9 +491,7 @@ class ToolSet:
                         list(unavailablePlayerUniqueIds) if unavailablePlayerUniqueIds else None
                     ),
                     "lockedAssignments": (
-                        [item.model_dump() for item in lockedAssignments]
-                        if lockedAssignments
-                        else None
+                        [item.model_dump() for item in lockedAssignments] if lockedAssignments else None
                     ),
                     "alternativeLimit": alternativeLimit,
                 }
@@ -667,12 +615,8 @@ class ToolSet:
             "fm26_plan_squad_moves",
             _drop_none(
                 {
-                    "incomingPlayerUniqueIds": (
-                        list(incomingPlayerUniqueIds) if incomingPlayerUniqueIds else None
-                    ),
-                    "outgoingPlayerUniqueIds": (
-                        list(outgoingPlayerUniqueIds) if outgoingPlayerUniqueIds else None
-                    ),
+                    "incomingPlayerUniqueIds": (list(incomingPlayerUniqueIds) if incomingPlayerUniqueIds else None),
+                    "outgoingPlayerUniqueIds": (list(outgoingPlayerUniqueIds) if outgoingPlayerUniqueIds else None),
                     "quotes": [quote.model_dump() for quote in quotes] if quotes else None,
                     "managingClub": managingClub,
                 }
