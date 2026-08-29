@@ -1,0 +1,57 @@
+<dialog class="modal" id="staff-{{ staff.unique_id }}">
+  <header>
+    <h2>{{ staff.name }}</h2>
+    <button class="btn subtle" data-close-dialog>Close</button>
+  </header>
+  <div class="body">
+    <div class="tabs">
+      <button class="is-active" type="button" onclick="this.parentElement.nextElementSibling.querySelectorAll('[data-tab]').forEach(t=>t.hidden=true);this.parentElement.nextElementSibling.querySelector('[data-tab=info]').hidden=false;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('is-active'));this.classList.add('is-active');">Info</button>
+      <button type="button" onclick="this.parentElement.nextElementSibling.querySelectorAll('[data-tab]').forEach(t=>t.hidden=true);this.parentElement.nextElementSibling.querySelector('[data-tab=attr]').hidden=false;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('is-active'));this.classList.add('is-active');">Attributes</button>
+      <button type="button" onclick="this.parentElement.nextElementSibling.querySelectorAll('[data-tab]').forEach(t=>t.hidden=true);this.parentElement.nextElementSibling.querySelector('[data-tab=role]').hidden=false;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('is-active'));this.classList.add('is-active');">Coaching roles</button>
+    </div>
+
+    <section data-tab="info">
+      <dl class="kv">
+        <dt>Job</dt><dd>{{ staff.job or '—' }}</dd>
+        <dt>Club</dt><dd>{{ staff.club or '—' }}</dd>
+        <dt>Division</dt><dd>{{ staff.division or '—' }}</dd>
+        <dt>Age</dt><dd>{{ staff.age or '—' }}</dd>
+        <dt>Nationality</dt><dd>{{ staff.nationality or '—' }}</dd>
+        <dt>Salary</dt><dd>{{ format_salary(staff.salary_weekly_raw) }}</dd>
+        <dt>Contract end</dt><dd>{{ staff.contract_end_date or '—' }}</dd>
+        <dt>CA</dt><dd>{{ staff.ca or '—' }}</dd>
+        <dt>PA</dt><dd>{{ staff.pa or '—' }}</dd>
+      </dl>
+    </section>
+
+    <section data-tab="attr" hidden>
+      <dl class="kv">
+        {% for attribute in staff_attributes %}
+          <dt>{{ attribute.replace('_', ' ').title() }}</dt>
+          <dd>{{ staff[attribute] or '—' }}</dd>
+        {% endfor %}
+      </dl>
+    </section>
+
+    <section data-tab="role" hidden>
+      <table class="data-grid">
+        <thead>
+          <tr><th>Role</th><th>Score</th><th>Stars</th><th>Quality</th></tr>
+        </thead>
+        <tbody>
+          {% for payload in coaching %}
+            <tr>
+              <td>{{ payload.role.replace('_', ' ').title() }}</td>
+              <td class="number">{{ '%.1f'|format(payload.score) }}</td>
+              <td>{{ '%.1f'|format(payload.stars) }}★</td>
+              <td>{{ payload.tier }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </div>
+  <footer>
+    <button class="btn primary" data-close-dialog>Done</button>
+  </footer>
+</dialog>
