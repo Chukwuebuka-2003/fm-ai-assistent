@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · FM AI Assistent</title>
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  <style>body{font-family:system-ui;margin:0;background:#10151d;color:#edf2f7}nav{padding:1rem;background:#18212d;display:flex;gap:1rem;flex-wrap:wrap}a{color:#8bd5ff}main{max-width:1100px;margin:2rem auto;padding:0 1rem}.card{background:#18212d;border:1px solid #2c3b4d;border-radius:12px;padding:1.5rem}</style>
+</head>
+<body>
+<nav aria-label="Primary">
+<a href="/">FM AI Assistent</a><a href="/players">Players</a><a href="/staff">Staff</a><a href="/clubs">Clubs</a><a href="/competitions">Competitions</a><a href="/assistant">AI Assistant</a><a href="/tactic">Tactic</a><a href="/shortlist">Shortlist</a><a href="/settings">Settings</a>
+</nav>
+<main>{% block content %}{% endblock %}</main>
+</body></html>
