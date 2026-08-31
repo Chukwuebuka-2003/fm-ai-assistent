@@ -920,53 +920,350 @@ class SQLiteToolBackend(ToolBackend):
         return safe[:120].strip()
 
     async def transfer_shortlist(self, args: dict[str, Any]) -> dict[str, Any]:
-        club_name = args["managingClub"]
-        search = {
-            "position": args.get("position"),
-            "minimumPositionScore": args.get("minimumPositionScore"),
-            "ageMax": args.get("maxAge"),
-            "caMin": args.get("minCurrentAbility"),
-            "paMin": args.get("minPotentialAbility"),
-            "askingPriceMax": args.get("maxAskingPrice"),
-            "salaryWeeklyMax": args.get("maxWeeklySalary"),
-            "transferListed": args.get("transferListed"),
-            "listedForLoan": args.get("listedForLoan"),
-            "transferAgreed": args.get("transferAgreed"),
-            "injured": args.get("injured"),
-            "limit": args.get("limit") or 8,
-            "sortBy": "pa",
-        }
-        result = await self.find_players({key: value for key, value in search.items() if value is not None})
-        candidates = [
-            {**row, "player_unique_id": row.get("unique_id")}
-            for row in result["players"]
-            if (row.get("playing_club") or row.get("club")) != club_name
-        ]
-        excluded_price = sum(
-            1 for row in result["players"] if (row.get("asking_price") or 0) > (args.get("maxAskingPrice") or 0)
+        from fm_ai.mcp.algorithms.recruitment import (
+            Willingness,
+            decision_score,
+            decision_score_components,
+            effective_potential,
+            estimate_willingness,
+            excludes_candidate,
+            parse_period,
+            parse_willingness,
+            price_fit_label,
+            timedelta_to_iso_period,
+            verified_interest,
         )
-        criteria = {
-            "max_asking_price": args.get("maxAskingPrice"),
-            "weekly_wage_ceiling": args.get("maxWeeklySalary"),
-            "max_age": args.get("maxAge"),
-            "min_ca": args.get("minCurrentAbility"),
-            "min_pa": args.get("minPotentialAbility"),
-            "minimum_position_score": args.get("minimumPositionScore"),
+
+        club_name = args["managingClub"]
+        club = await self._require_club(club_name)
+        position = args.get("position")
+        role_name = args.get("roleName")
+        phase = args.get("phase")
+        minimum_position_score = max(1, min(20, int(args.get("minimumPositionScore") or 15))) if position else 1
+        max_age = args.get("maxAge")
+        min_ca = args.get("minCurrentAbility")
+        min_pa = args.get("minPotentialAbility")
+        max_price = args.get("maxAskingPrice")
+        max_salary = args.get("maxWeeklySalary")
+        reputation_margin = max(0, int(args.get("reputationMargin") or 750))
+        min_time = parse_period(args.get("minimumTimeAtCurrentClub"), 1)
+        min_willingness = parse_willingness(args.get("minimumEstimatedWillingness"), Willingness.LOW)
+        transfer_listed_filter = args.get("transferListed")
+        loan_listed_filter = args.get("listedForLoan")
+        transfer_agreed = args.get("transferAgreed", False)
+        injured_filter = args.get("injured")
+        limit = max(1, min(30, int(args.get("limit") or 8)))
+
+        all_players = await self.database.fetch_all("SELECT * FROM players")
+        clubs = {row["name"].lower(): row for row in await self.database.fetch_all("SELECT * FROM clubs")}
+        squad = [
+            p for p in all_players if str(p.get("playing_club") or p.get("club") or "").lower() == club_name.lower()
+        ]
+        position_squad = squad
+        if position:
+            position_squad = [p for p in squad if position_score(p, position) >= minimum_position_score]
+        budget = max(0, int(club.get("transfer_budget") or 0))
+        price_cap = max(0, int(max_price)) if max_price is not None else budget
+        wage_ceiling = (
+            max(0, int(max_salary))
+            if max_salary is not None
+            else self._infer_wage_ceiling(squad, int(club.get("payroll_budget") or 0))
+        )
+        benchmark_ca = self._first_team_average_ca(position_squad)
+        evidence_rows = await self.database.fetch_all("SELECT * FROM recruitment_case")
+        evidence = {row["player_unique_id"]: row for row in evidence_rows}
+
+        position_spec = position
+        excluded_by_price = 0
+        excluded_by_willingness = 0
+        excluded_by_evidence = 0
+        scored: list[dict[str, Any]] = []
+        for player in all_players:
+            if str(player.get("playing_club") or player.get("club") or "").lower() == club_name.lower():
+                continue
+            if (
+                club.get("gender")
+                and player.get("gender")
+                and str(club["gender"]).lower() != str(player["gender"]).lower()
+            ):
+                continue
+            try:
+                age = int(player["age"]) if player.get("age") is not None else None
+            except (TypeError, ValueError):
+                age = None
+            if max_age is not None and age is not None and age > int(max_age):
+                continue
+            if min_ca is not None and int(player.get("ca") or 0) < int(min_ca):
+                continue
+            if min_pa is not None and int(player.get("pa") or 0) < int(min_pa):
+                continue
+            tl = bool(player.get("transfer_listed"))
+            if transfer_listed_filter is not None and tl != bool(transfer_listed_filter):
+                continue
+            ll = bool(player.get("listed_for_loan"))
+            if loan_listed_filter is not None and ll != bool(loan_listed_filter):
+                continue
+            if bool(player.get("transfer_agreed")) != bool(transfer_agreed):
+                continue
+            if injured_filter is not None and bool(player.get("injured")) != bool(injured_filter):
+                continue
+            candidate_pos = (
+                position_score(player, position_spec) if position_spec else self._best_position_score(player)
+            )
+            if candidate_pos < minimum_position_score:
+                continue
+            asking = int(player.get("asking_price") or 0)
+            price_known = asking > 0
+            free_agent = not str(player.get("club") or "").strip()
+            if price_known and asking > price_cap:
+                excluded_by_price += 1
+                continue
+            if max_salary is not None and int(player.get("salary_weekly_raw") or 0) > int(max_salary):
+                continue
+            source_club = clubs.get(str(player.get("club") or "").lower())
+            ev = evidence.get(player["unique_id"])
+            if excludes_candidate(ev):
+                excluded_by_evidence += 1
+                continue
+            if verified_interest(ev):
+                will = Willingness.HIGH
+            else:
+                will = estimate_willingness(
+                    player,
+                    club,
+                    source_club,
+                    reputation_margin,
+                    min_time,
+                )
+            if will > min_willingness:
+                excluded_by_willingness += 1
+                continue
+            score = decision_score(
+                player,
+                candidate_pos,
+                benchmark_ca,
+                price_known,
+                free_agent,
+                price_cap,
+                wage_ceiling,
+                will,
+                None,
+            )
+            scored.append(
+                {
+                    "player": player,
+                    "source_club": source_club,
+                    "position_score": candidate_pos,
+                    "role_fit": None,
+                    "willingness": will,
+                    "price_known": price_known,
+                    "free_agent": free_agent,
+                    "evidence": ev,
+                    "score": score,
+                }
+            )
+        scored.sort(key=lambda c: (-c["score"], -int(c["player"].get("pa") or 0)))
+
+        def _age_curve(p: dict[str, Any]) -> str:
+            try:
+                a = int(p.get("age") or 0)
+            except (TypeError, ValueError):
+                return "unknown"
+            if a <= 23:
+                return "developing"
+            if a <= 28:
+                return "prime"
+            if a <= 31:
+                return "experienced"
+            return "declining"
+
+        def _signals(c: dict[str, Any]) -> list[str]:
+            p = c["player"]
+            signals: list[str] = []
+            signals.append("natural_position" if c["position_score"] >= 18 else "accomplished_position")
+            ca_diff = int(p.get("ca") or 0) - benchmark_ca
+            if benchmark_ca > 0:
+                sign = "+" if ca_diff >= 0 else ""
+                signals.append(f"ca_vs_squad:{sign}{ca_diff}")
+            up = effective_potential(p) - int(p.get("ca") or 0)
+            sign = "+" if up >= 0 else ""
+            signals.append(f"development_upside:{sign}{up}")
+            if c["free_agent"]:
+                signals.append("free_agent")
+            elif c["price_known"]:
+                signals.append("price_known")
+            else:
+                signals.append("price_unknown")
+            if p.get("transfer_listed"):
+                signals.append("transfer_listed")
+            if p.get("listed_for_loan"):
+                signals.append("loan_listed")
+            if p.get("injured"):
+                signals.append("injured")
+            return signals
+
+        def _recommendation(
+            rank: int,
+            c: dict[str, Any],
+        ) -> dict[str, Any]:
+            p = c["player"]
+            ev = c["evidence"]
+            source_club = c["source_club"]
+            try:
+                age_val = int(p["age"]) if p.get("age") is not None else None
+            except (TypeError, ValueError):
+                age_val = None
+            ep = effective_potential(p)
+            components = decision_score_components(
+                p,
+                c["position_score"],
+                benchmark_ca,
+                price_cap,
+                wage_ceiling,
+                c["willingness"],
+                c["free_agent"],
+                c["price_known"],
+                c["role_fit"],
+            )
+            verified = verified_interest(ev)
+            return {
+                "rank": rank,
+                "score": c["score"],
+                "score_components": components,
+                "player_unique_id": p.get("unique_id"),
+                "name": p.get("name"),
+                "age": age_val,
+                "nationality": p.get("nationality"),
+                "club": p.get("club"),
+                "position_score": c["position_score"],
+                "ca": p.get("ca"),
+                "pa": p.get("pa"),
+                "development_upside": ep - int(p.get("ca") or 0),
+                "age_curve": _age_curve(p),
+                "ca_vs_squad_position_avg": int(p.get("ca") or 0) - benchmark_ca,
+                "asking_price": int(p.get("asking_price") or 0) or None,
+                "price_fit": price_fit_label(p, budget, price_cap),
+                "salary_weekly": int(p.get("salary_weekly_raw") or 0) or None,
+                "wage_fit": (int(p.get("salary_weekly_raw") or 0) <= wage_ceiling),
+                "estimated_willingness": c["willingness"].name.lower(),
+                "willingness": c["willingness"].name.lower(),
+                "willingness_source": ("verified_recruitment_case" if verified else "heuristic"),
+                "willingness_confidence": "high" if verified else "low",
+                "recruitment_evidence": self._evidence_map(ev),
+                "player_reputation": self._highest_reputation(p),
+                "reputation_gap": (self._highest_reputation(p) - int(club.get("reputation") or 0)),
+                "source_club_reputation": (int(source_club.get("reputation") or 0) if source_club else None),
+                "joined_club": p.get("joined_club_date"),
+                "contract_end": p.get("contract_end_date"),
+                "transfer_listed": bool(p.get("transfer_listed")),
+                "loan_listed": bool(p.get("listed_for_loan")),
+                "injured": bool(p.get("injured")),
+                "signals": _signals(c),
+            }
+
+        candidates = [_recommendation(i + 1, c) for i, c in enumerate(scored[:limit])]
+        position_benchmark: dict[str, Any] = {
+            "position": position or "any",
+            "players": len(position_squad),
+            "average_ca": (
+                int(round(sum(int(p.get("ca") or 0) for p in position_squad) / max(1, len(position_squad))))
+                if position_squad
+                else 0
+            ),
+            "first_team_average_ca": benchmark_ca,
+            "best_ca": max((int(p.get("ca") or 0) for p in position_squad), default=0),
+            "current_options": [],
         }
+        sorted_squad = sorted(
+            position_squad,
+            key=lambda p: -int(p.get("ca") or 0),
+        )
+        for p in sorted_squad[:6]:
+            opt: dict[str, Any] = {
+                "name": p.get("name"),
+                "age": (int(p["age"]) if p.get("age") is not None else None),
+                "ca": p.get("ca"),
+                "pa": p.get("pa"),
+                "salary_weekly": int(p.get("salary_weekly_raw") or 0) or None,
+            }
+            if position:
+                opt["position_score"] = position_score(p, position)
+            position_benchmark["current_options"].append(opt)
+
+        club_map = {
+            "name": club.get("name"),
+            "competition": club.get("competition"),
+            "nation": club.get("nation"),
+            "gender": club.get("gender"),
+            "reputation": club.get("reputation"),
+            "balance": club.get("balance"),
+            "transfer_budget": club.get("transfer_budget"),
+            "payroll_budget_weekly": club.get("payroll_budget"),
+        }
+        criteria: dict[str, Any] = {
+            "position": position,
+            "minimum_position_score": (minimum_position_score if position else None),
+            "role": role_name,
+            "phase": phase,
+            "max_age": max_age,
+            "min_ca": min_ca,
+            "min_pa": min_pa,
+            "max_asking_price": price_cap,
+            "club_transfer_budget": budget,
+            "weekly_wage_ceiling": wage_ceiling,
+            "reputation_margin": reputation_margin,
+            "minimum_time_at_current_club": timedelta_to_iso_period(min_time),
+            "minimum_estimated_willingness": min_willingness.name.lower(),
+            "transfer_listed": transfer_listed_filter,
+            "listed_for_loan": loan_listed_filter,
+            "transfer_agreed": bool(transfer_agreed),
+            "injured": injured_filter,
+        }
+        criteria = {k: v for k, v in criteria.items() if v is not None}
         return {
-            "club": club_name,
+            "club": club_map,
             "criteria": criteria,
-            "candidate_pool_count": len(result["players"]),
+            "position_benchmark": position_benchmark,
+            "candidate_pool_count": len(scored),
             "exclusions": {
-                "over_price_ceiling": excluded_price,
-                "below_estimated_willingness": 0,
-                "verified_recruitment_blocker": 0,
+                "over_price_ceiling": excluded_by_price,
+                "below_estimated_willingness": excluded_by_willingness,
+                "verified_recruitment_blocker": excluded_by_evidence,
             },
             "returned": len(candidates),
             "candidates": candidates,
             "guidance": TRANSFER_GUIDANCE,
-            "snapshot": result["snapshot"],
+            "snapshot": await self._snapshot(),
         }
+
+    @staticmethod
+    def _infer_wage_ceiling(
+        squad: list[dict[str, Any]],
+        payroll_budget: int = 0,
+    ) -> int:
+        """Mirror Java inferredWeeklyWageCeiling."""
+        if not squad:
+            return 0
+        current_max = max(
+            (int(p.get("salary_weekly_raw") or 0) for p in squad),
+            default=0,
+        )
+        squad_structure = round(current_max * 1.25)
+        payroll_structure = 0 if not squad else (payroll_budget // len(squad)) * 2
+        return max(squad_structure, payroll_structure)
+
+    @staticmethod
+    def _first_team_average_ca(squad: list[dict[str, Any]]) -> int:
+        cas = sorted((int(p.get("ca") or 0) for p in squad), reverse=True)[:5]
+        return int(round(sum(cas) / len(cas))) if cas else 0
+
+    @staticmethod
+    def _highest_reputation(player: dict[str, Any]) -> int:
+        return max(
+            int(player.get("current_reputation") or 0),
+            int(player.get("home_reputation") or 0),
+            int(player.get("world_reputation") or 0),
+        )
 
     async def compare_players(self, args: dict[str, Any]) -> dict[str, Any]:
         ids = args["playerUniqueIds"]

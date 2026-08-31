@@ -97,7 +97,8 @@ async def test_transfer_shortlist_excludes_own_club(backend: SQLiteToolBackend) 
     # the club (100), is loaned-in to it (101), has agreed a future move (102)
     # or is filtered by the pool query. The own-club exclusion leaves nobody.
     assert result["candidates"] == []
-    assert result["candidate_pool_count"] == 3  # all ST players found, then club-filtered
+    # Java counts candidate_pool_count after club/gender/age/position filters
+    assert result["candidate_pool_count"] == 0  # no eligible non-club ST players
 
 
 async def test_snapshot_status_probe_not_requested() -> None:

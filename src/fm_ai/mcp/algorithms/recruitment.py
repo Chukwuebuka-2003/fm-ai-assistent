@@ -197,28 +197,68 @@ def _number(mapping: Mapping[str, Any], *keys: str) -> int:
         value = mapping[key]
         if isinstance(value, (int, float)):
             return int(value)
+        if isinstance(value, str) and value.strip():
+            try:
+                return int(value)
+            except (ValueError, TypeError):
+                continue
     return 0
 
 
+def _development_factor(age: int) -> float:
+    """Mirror Java ``developmentFactor``."""
+    if age <= 21:
+        return 1.0
+    if age == 22:
+        return 0.9
+    if age == 23:
+        return 0.8
+    if age == 24:
+        return 0.65
+    if age == 25:
+        return 0.5
+    if age == 26:
+        return 0.35
+    if age == 27:
+        return 0.2
+    if age == 28:
+        return 0.1
+    if age == 29:
+        return 0.05
+    return 0.0
+
+
 def effective_potential(player: Mapping[str, Any]) -> int:
-    """Mirror Java ``effectivePotential`` — prefer PA, fall back to CA."""
-    pa = _number(player, "pa", "PA")
+    """Mirror Java ``effectivePotential`` — CA + growth * developmentFactor."""
     ca = _number(player, "ca", "CA")
-    return pa if pa > 0 else ca
+    pa = _number(player, "pa", "PA")
+    if pa <= 0:
+        return ca
+    available_growth = max(0, pa - ca)
+    age = _number(player, "age", "Age")
+    if age <= 0:
+        age = 40
+    return ca + round(available_growth * _development_factor(age))
 
 
 def age_score(player: Mapping[str, Any]) -> float:
     """Mirror Java ``ageScore`` heuristic."""
     age_value = _number(player, "age", "Age")
     if age_value <= 0:
-        return 0.5
-    if age_value <= 23:
+        return 0.05
+    if age_value <= 20:
         return 1.0
-    if age_value <= 28:
-        return 0.8
-    if age_value <= 31:
-        return 0.55
-    return 0.25
+    if age_value <= 23:
+        return 0.95
+    if age_value <= 26:
+        return 0.85
+    if age_value <= 29:
+        return 0.7
+    if age_value <= 32:
+        return 0.5
+    if age_value <= 35:
+        return 0.25
+    return 0.05
 
 
 def _highest_reputation(player: Mapping[str, Any]) -> int:
@@ -401,6 +441,27 @@ def price_fit_label(player: Mapping[str, Any], club_budget: int, price_cap: int)
     if asking_price <= price_cap:
         return "requires_sales"
     return "over_ceiling"
+
+
+def timedelta_to_iso_period(td: Any) -> str:
+    """Convert timedelta to ISO-8601 period string like P1Y."""
+    if not hasattr(td, "days"):
+        return str(td)
+    days = td.days
+    if days <= 0:
+        return "P0D"
+    years = days // 365
+    remainder = days % 365
+    months = remainder // 30
+    days_left = remainder % 30
+    parts = ["P"]
+    if years:
+        parts.append(f"{years}Y")
+    if months:
+        parts.append(f"{months}M")
+    if days_left or not (years or months):
+        parts.append(f"{days_left}D")
+    return "".join(parts)
 
 
 __all__ = [
