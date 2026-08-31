@@ -1255,9 +1255,7 @@ class SQLiteToolBackend(ToolBackend):
                 continue
             fit = slot_fit(player, slot, role_weights=weights, role_attributes=attributes).to_map() if slot else None
             viable = (
-                position_score(player, position) >= minimum
-                if slot is None
-                else fit is not None and bool(fit["viable"])
+                position_score(player, position) >= minimum if slot is None else fit is not None and bool(fit["viable"])
             )
             if not viable:
                 continue
@@ -1724,27 +1722,507 @@ class SQLiteToolBackend(ToolBackend):
         }
 
     async def plan_squad_moves(self, args: dict[str, Any]) -> dict[str, Any]:
-        incoming = await self.compare_players({"playerUniqueIds": args.get("incomingPlayerUniqueIds") or []})
-        outgoing = await self.compare_players({"playerUniqueIds": args.get("outgoingPlayerUniqueIds") or []})
-        quotes = {
-            quote.playerUniqueId if hasattr(quote, "playerUniqueId") else quote["playerUniqueId"]: quote
-            for quote in args.get("quotes") or []
+        incoming_ids = [int(x) for x in (args.get("incomingPlayerUniqueIds") or [])]
+        outgoing_ids = [int(x) for x in (args.get("outgoingPlayerUniqueIds") or [])]
+        if not incoming_ids and not outgoing_ids:
+            raise ValueError("supply at least one incoming or outgoing player UNIQUE_ID")
+        overlap = set(incoming_ids) & set(outgoing_ids)
+        if overlap:
+            raise ValueError(f"players cannot be both incoming and outgoing: {overlap}")
+        club_name = args.get("managingClub") or self._managed_club_name()
+        if not club_name:
+            raise ValueError("managingClub is required because the current managed club is unavailable")
+        club = await self._require_club(club_name)
+        all_players = await self.database.fetch_all("SELECT * FROM players")
+        by_id = {row["unique_id"]: row for row in all_players}
+        missing_in = [i for i in incoming_ids if i not in by_id]
+        if missing_in:
+            raise ValueError(f"player not found for UNIQUE_ID: {missing_in[0]}")
+        missing_out = [i for i in outgoing_ids if i not in by_id]
+        if missing_out:
+            raise ValueError(f"player not found for UNIQUE_ID: {missing_out[0]}")
+        squad_rows = [
+            row
+            for row in all_players
+            if str(row.get("playing_club") or row.get("club") or "").lower() == club_name.lower()
+        ]
+        squad_ids = {row["unique_id"] for row in squad_rows}
+        invalid_out = [i for i in outgoing_ids if i not in squad_ids]
+        if invalid_out:
+            raise ValueError(f"outgoing players are not in the current squad: {invalid_out}")
+        invalid_in = [i for i in incoming_ids if i in squad_ids]
+        if invalid_in:
+            raise ValueError(f"incoming players are already in the current squad: {invalid_in}")
+        incoming_players = [by_id[i] for i in incoming_ids]
+        outgoing_players = [by_id[i] for i in outgoing_ids]
+        before = list(squad_rows)
+        after = [r for r in before if r["unique_id"] not in set(outgoing_ids)]
+        for p in incoming_players:
+            if p["unique_id"] not in {r["unique_id"] for r in after}:
+                after.append(p)
+
+        quote_map: dict[int, dict[str, Any]] = {}
+        for q in args.get("quotes") or []:
+            qid = int(q.get("playerUniqueId", 0))
+            if qid:
+                quote_map[qid] = q
+
+        def q_fee(pid: int) -> int | None:
+            q = quote_map.get(pid)
+            return int(q["fee"]) if q and q.get("fee") is not None else None
+
+        def q_wage(pid: int) -> int | None:
+            q = quote_map.get(pid)
+            if q and q.get("weeklyWage") is not None:
+                return int(q["weeklyWage"])
+            return None
+
+        budget = max(0, int(club.get("transfer_budget") or 0))
+        known_spend = 0
+        unknown_in_fees: list[int] = []
+        unknown_in_wages: list[int] = []
+        for p in incoming_players:
+            fee = q_fee(p["unique_id"])
+            if fee is not None:
+                known_spend += max(0, fee)
+            elif int(p.get("asking_price") or 0) > 0:
+                known_spend += int(p["asking_price"])
+            else:
+                unknown_in_fees.append(p["unique_id"])
+            if q_wage(p["unique_id"]) is not None:
+                pass  # counted below
+            else:
+                unknown_in_wages.append(p["unique_id"])
+        known_receipts = 0
+        unknown_out_fees: list[int] = []
+        for p in outgoing_players:
+            fee = q_fee(p["unique_id"])
+            if fee is not None:
+                known_receipts += max(0, fee)
+            else:
+                unknown_out_fees.append(p["unique_id"])
+        wage_inc = sum(max(0, q_wage(p["unique_id"]) or 0) for p in incoming_players)
+        wage_dec = sum(max(0, int(p.get("salary_weekly_raw") or 0)) for p in outgoing_players)
+        finances = {
+            "transfer_budget": budget,
+            "known_spend": known_spend,
+            "known_receipts": known_receipts,
+            "known_remaining_budget": budget - known_spend + known_receipts,
+            "budget_projection_exact": (not unknown_in_fees and not unknown_out_fees),
+            "known_weekly_wage_increase": wage_inc,
+            "known_weekly_wage_decrease": wage_dec,
+            "known_weekly_wage_delta": wage_inc - wage_dec,
+            "wage_projection_exact": not unknown_in_wages,
+            "unknown_incoming_fees": unknown_in_fees,
+            "unknown_outgoing_fees": unknown_out_fees,
+            "unknown_incoming_wages": unknown_in_wages,
         }
+        tactic = self.web_state.tactic if self.web_state is not None else None
+        definition = tactic.definition if tactic is not None and tactic.active and tactic.definition else None
+        weights, attributes = await self._role_fit_context()
+        snapshot = await self._snapshot()
 
-        def quoted(identifier: int, field: str) -> int | None:
-            quote = quotes.get(identifier)
-            return getattr(quote, field, None) if quote is not None else None
+        def depth(squad: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return self._position_depth(squad, 15, weights, attributes)
 
-        spend = sum(
-            quoted(row["player_unique_id"], "fee") or row.get("asking_price") or 0 for row in incoming["players"]
-        )
-        receipts = sum(quoted(row["player_unique_id"], "fee") or 0 for row in outgoing["players"])
+        def coverage(squad: list[dict[str, Any]]) -> dict[str, Any]:
+            return self._tactic_coverage(squad, definition, 15, weights, attributes)
+
+        def lineup(squad: list[dict[str, Any]]) -> dict[str, Any]:
+            return self._lineup_map(squad, definition, 15, snapshot, weights, attributes)
+
+        out: dict[str, Any] = {
+            "snapshot": snapshot,
+            "club": club_name,
+            "incoming": [self._decision_compact(p) for p in incoming_players],
+            "outgoing": [self._decision_compact(p) for p in outgoing_players],
+            "finances": finances,
+            "position_depth_before": depth(before),
+            "position_depth_after": depth(after),
+        }
+        if definition:
+            out["tactic_coverage_before"] = coverage(before)
+            out["tactic_coverage_after"] = coverage(after)
+            before_lineup = lineup(before)
+            after_lineup = lineup(after)
+            out["optimized_lineup_before"] = before_lineup
+            out["optimized_lineup_after"] = after_lineup
+            out["optimized_team_score_delta"] = self._round1(
+                float(after_lineup.get("team_score_total", 0)) - float(before_lineup.get("team_score_total", 0))
+            )
+            out["starter_changes"] = self._starter_changes(before_lineup, after_lineup)
+        out["warnings"] = self._scenario_warnings(incoming_players, outgoing_players, finances)
+        return out
+
+    def _position_depth(
+        self,
+        squad: list[dict[str, Any]],
+        minimum: int,
+        weights: dict[Any, dict[str, int]],
+        attributes: tuple[RoleAttributeRow, ...],
+    ) -> list[dict[str, Any]]:
+        from fm_ai.web.filters import position_text as fmt_pos
+
+        positions = [
+            "GK",
+            "DL",
+            "DC",
+            "DR",
+            "WBL",
+            "DMC",
+            "WBR",
+            "ML",
+            "MC",
+            "MR",
+            "AML",
+            "AMC",
+            "AMR",
+            "ST",
+        ]
+        rows: list[dict[str, Any]] = []
+        for pos in positions:
+            options = sorted(
+                [p for p in squad if position_score(p, pos) >= minimum],
+                key=lambda p: (-position_score(p, pos), -int(p.get("ca") or 0)),
+            )
+            viable = len(options)
+            available = sum(1 for p in options if not p.get("injured"))
+            coverage = "healthy" if viable >= 2 else "thin" if viable == 1 else "gap"
+            avail_label = "healthy" if available >= 2 else "thin" if available == 1 else "gap"
+            best = []
+            for p in options[:3]:
+                try:
+                    age = int(p["age"]) if p.get("age") is not None else None
+                except (TypeError, ValueError):
+                    age = None
+                asking = int(p.get("asking_price") or 0)
+                best.append(
+                    {
+                        "player_unique_id": p.get("unique_id"),
+                        "name": p.get("name"),
+                        "age": age,
+                        "nationality": p.get("nationality"),
+                        "club": p.get("club"),
+                        "playing_club": p.get("playing_club"),
+                        "position_text": fmt_pos(p),
+                        "ca": p.get("ca"),
+                        "pa": p.get("pa"),
+                        "asking_price": asking or None,
+                        "salary_weekly": p.get("salary_weekly_raw"),
+                        "contract_end": p.get("contract_end_date"),
+                        "injured": bool(p.get("injured")),
+                        "transfer_agreed": bool(p.get("transfer_agreed")),
+                        "position_score": position_score(p, pos),
+                    }
+                )
+            rows.append(
+                {
+                    "position": pos,
+                    "coverage": coverage,
+                    "viable_options": viable,
+                    "availability": avail_label,
+                    "available_options": available,
+                    "best_options": best,
+                }
+            )
+        return rows
+
+    def _tactic_coverage(
+        self,
+        squad: list[dict[str, Any]],
+        definition: Any,
+        minimum: int,
+        weights: dict[Any, dict[str, int]],
+        attributes: tuple[RoleAttributeRow, ...],
+    ) -> dict[str, Any]:
+
+        raw_slots = cast(list[dict[str, Any]], definition.get("slots", []))
+        slot_rows: list[dict[str, Any]] = []
+        for raw_slot in raw_slots:
+            fits = [
+                slot_fit(
+                    p,
+                    raw_slot,
+                    role_weights=weights,
+                    role_attributes=attributes,
+                ).to_map()
+                for p in squad
+            ]
+            candidates = sorted(
+                zip(squad, fits, strict=False),
+                key=lambda x: -float(x[1]["overall"]),
+            )
+            viable = sum(1 for _, f in candidates if f["viable"] and float(f["position_fit"]) >= minimum)
+            available = sum(
+                1 for p, f in candidates if not p.get("injured") and f["viable"] and float(f["position_fit"]) >= minimum
+            )
+            best = []
+            for p, f in candidates[:3]:
+                best.append(
+                    {
+                        "player_unique_id": p.get("unique_id"),
+                        "name": p.get("name"),
+                        "age": (int(p["age"]) if p.get("age") is not None else None),
+                        "ca": p.get("ca"),
+                        "pa": p.get("pa"),
+                        "contract_end": p.get("contract_end_date"),
+                        "injured": bool(p.get("injured")),
+                        "fit": f,
+                    }
+                )
+            in_ph = raw_slot.get("in_possession") or {}
+            out_ph = raw_slot.get("out_of_possession") or {}
+            slot_rows.append(
+                {
+                    "slot": int(raw_slot["slot"]),
+                    "in_possession": self._phase_role_map(in_ph),
+                    "out_of_possession": self._phase_role_map(out_ph),
+                    "coverage": ("healthy" if viable >= 2 else "thin" if viable == 1 else "gap"),
+                    "viable_options": viable,
+                    "availability": ("healthy" if available >= 2 else "thin" if available == 1 else "gap"),
+                    "available_viable_options": available,
+                    "best_options": best,
+                }
+            )
+        healthy = sum(1 for s in slot_rows if s["coverage"] == "healthy")
+        thin = sum(1 for s in slot_rows if s["coverage"] == "thin")
+        gaps = sum(1 for s in slot_rows if s["coverage"] == "gap")
         return {
-            "incoming": incoming["players"],
-            "outgoing": outgoing["players"],
-            "known_spend": spend,
-            "known_receipts": receipts,
-            "net_spend": spend - receipts,
-            "read_only": True,
-            "snapshot": await self._snapshot(),
+            "healthy": healthy,
+            "thin": thin,
+            "gaps": gaps,
+            "slots": slot_rows,
         }
+
+    def _lineup_map(
+        self,
+        squad: list[dict[str, Any]],
+        definition: Any,
+        minimum: int,
+        snapshot: dict[str, Any],
+        weights: dict[Any, dict[str, int]],
+        attributes: tuple[RoleAttributeRow, ...],
+    ) -> dict[str, Any]:
+        raw_slots = cast(list[dict[str, Any]], definition.get("slots", []))
+        slot_defs = [
+            SlotDefinition(
+                index=int(raw["slot"]),
+                in_possession=cast(
+                    dict[str, Any] | None,
+                    raw.get("in_possession"),
+                ),
+                out_of_possession=cast(
+                    dict[str, Any] | None,
+                    raw.get("out_of_possession"),
+                ),
+            )
+            for raw in raw_slots
+        ]
+        by_id = {int(row["unique_id"]): row for row in squad if row.get("unique_id") is not None}
+        players = tuple(
+            PlayerSnapshot(
+                uniqueId=int(row["unique_id"]),
+                name=row.get("name"),
+                injured=bool(row.get("injured")),
+                ca=row.get("ca"),
+                worldReputation=row.get("world_reputation"),
+            )
+            for row in squad
+            if row.get("unique_id") is not None
+        )
+
+        def fit_for(player: PlayerSnapshot, slot: SlotDefinition) -> dict[str, Any]:
+            return slot_fit(
+                by_id[player.uniqueId],
+                {
+                    "slot": slot.index,
+                    "in_possession": slot.in_possession,
+                    "out_of_possession": slot.out_of_possession,
+                },
+                role_weights=weights,
+                role_attributes=attributes,
+            ).to_map()
+
+        constraints = constraints_from_arguments(
+            {
+                "minimumPositionScore": minimum,
+                "includeInjured": False,
+                "unavailablePlayerUniqueIds": [],
+                "lockedAssignments": [],
+                "alternativeLimit": 0,
+                "snapshotId": snapshot.get("snapshot_id"),
+                "tacticFingerprint": definition.get("fingerprint"),
+            }
+        )
+        result = optimize(players, slot_defs, constraints, fit_for)
+        return self._format_lineup_result(result, slot_defs, by_id)
+
+    def _format_lineup_result(
+        self,
+        result: Any,
+        slot_defs: list[SlotDefinition],
+        player_lookup: dict[int, dict[str, Any]],
+    ) -> dict[str, Any]:
+        assignments = result.assignments
+        total = result.totalScore
+        count = len(assignments)
+        avg = result.averageScore
+        alt_map = result.alternatives
+        unfilled = result.unfilledSlots
+        bottleneck = result.bottleneckSlots
+        warns = result.warnings
+        lineup_list: list[dict[str, Any]] = []
+        for a in assignments:
+            slot_idx = a.slot.index
+            player = a.player
+            pid = player.uniqueId if hasattr(player, "uniqueId") else None
+            player_dict = (
+                player_lookup.get(int(pid))
+                if pid is not None
+                else (vars(player) if hasattr(player, "__dict__") else player)
+            ) or ({"unique_id": pid, "name": player.name} if pid is not None else None)
+            fit = a.fit if isinstance(a.fit, dict) else a.fit.to_map() if hasattr(a.fit, "to_map") else a.fit
+            locked = a.locked
+            slot_raw = next(
+                (s for s in slot_defs if s.index == slot_idx),
+                None,
+            )
+            in_ph = slot_raw.in_possession if slot_raw else None
+            out_ph = slot_raw.out_of_possession if slot_raw else None
+            compact = self._decision_compact(player_dict) if player_dict else {}
+            alts_raw = alt_map.get(slot_idx, ())
+            alts = []
+            for alt in alts_raw:
+                ap = alt.player
+                af = (
+                    alt.fit
+                    if isinstance(alt.fit, dict)
+                    else alt.fit.to_map()
+                    if hasattr(alt.fit, "to_map")
+                    else alt.fit
+                )
+                alts.append(
+                    {
+                        **(
+                            self._decision_compact(
+                                (player_lookup.get(int(ap.uniqueId)) if int(ap.uniqueId) in player_lookup else None)
+                                or (vars(ap) if hasattr(ap, "__dict__") else ap)
+                            )
+                            if ap
+                            else {}
+                        ),
+                        "fit": af,
+                        "assigned_tactic_slot": alt.assignedTacticSlot,
+                        "disrupts_another_slot": alt.disruptsAnotherSlot(),
+                    }
+                )
+            lineup_list.append(
+                {
+                    "tactic_slot": slot_idx,
+                    "in_possession": self._phase_role_map(in_ph),
+                    "out_of_possession": self._phase_role_map(out_ph),
+                    "player": compact,
+                    "fit": fit,
+                    "locked": locked,
+                    "alternatives": alts,
+                }
+            )
+        unfilled_list = []
+        for us in unfilled:
+            idx = us.index
+            in_ph = us.in_possession
+            out_ph = us.out_of_possession
+            if hasattr(in_ph, "__dict__"):
+                in_ph = vars(in_ph)
+            if hasattr(out_ph, "__dict__"):
+                out_ph = vars(out_ph)
+            alts_raw = alt_map.get(idx, ())
+            alts = []
+            for alt in alts_raw:
+                ap = alt.player
+                af = (
+                    alt.fit
+                    if isinstance(alt.fit, dict)
+                    else alt.fit.to_map()
+                    if hasattr(alt.fit, "to_map")
+                    else alt.fit
+                )
+                alts.append(
+                    {
+                        **(
+                            self._decision_compact(
+                                (player_lookup.get(int(ap.uniqueId)) if int(ap.uniqueId) in player_lookup else None)
+                                or (vars(ap) if hasattr(ap, "__dict__") else ap)
+                            )
+                            if ap
+                            else {}
+                        ),
+                        "fit": af,
+                        "assigned_tactic_slot": alt.assignedTacticSlot,
+                        "disrupts_another_slot": alt.disruptsAnotherSlot(),
+                    }
+                )
+            unfilled_list.append(
+                {
+                    "tactic_slot": idx,
+                    "in_possession": self._phase_role_map(in_ph),
+                    "out_of_possession": self._phase_role_map(out_ph),
+                    "alternatives": alts,
+                }
+            )
+        return {
+            "filled_slots": count,
+            "team_score_total": total,
+            "team_score_average": avg,
+            "lineup": lineup_list,
+            "unfilled_slots": unfilled_list,
+            "bottleneck_slots": list(bottleneck),
+            "warnings": list(warns),
+        }
+
+    @staticmethod
+    def _starter_changes(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
+        before_map = {row["tactic_slot"]: row for row in before.get("lineup", [])}
+        after_map = {row["tactic_slot"]: row for row in after.get("lineup", [])}
+        all_slots = sorted(set(before_map) | set(after_map))
+        changes: list[dict[str, Any]] = []
+        for slot in all_slots:
+            bp = before_map.get(slot, {}).get("player", {})
+            ap = after_map.get(slot, {}).get("player", {})
+            bid = bp.get("player_unique_id")
+            aid = ap.get("player_unique_id")
+            if bid == aid:
+                continue
+            changes.append(
+                {
+                    "tactic_slot": slot,
+                    "before_player_unique_id": bid,
+                    "before_name": bp.get("name"),
+                    "after_player_unique_id": aid,
+                    "after_name": ap.get("name"),
+                }
+            )
+        return changes
+
+    @staticmethod
+    def _scenario_warnings(
+        incoming: list[dict[str, Any]],
+        outgoing: list[dict[str, Any]],
+        finances: dict[str, Any],
+    ) -> list[str]:
+        warnings: list[str] = []
+        if finances["unknown_incoming_fees"]:
+            warnings.append("incoming_fees_unknown")
+        if finances["unknown_outgoing_fees"]:
+            warnings.append("outgoing_sale_proceeds_unknown")
+        if finances["unknown_incoming_wages"]:
+            warnings.append("incoming_wage_demands_unknown")
+        if finances["known_remaining_budget"] < 0:
+            warnings.append("known_spend_exceeds_transfer_budget")
+        for p in incoming:
+            if p.get("transfer_agreed"):
+                warnings.append("incoming_player_has_future_transfer")
+        for p in outgoing:
+            if p.get("injured"):
+                warnings.append("outgoing_player_currently_injured")
+        return warnings

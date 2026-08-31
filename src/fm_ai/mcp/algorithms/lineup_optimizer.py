@@ -357,7 +357,11 @@ def constraints_from_arguments(arguments: Mapping[str, Any]) -> Constraints:
         includeInjured=bool(arguments.get("includeInjured") or False),
         unavailablePlayerUniqueIds=frozenset(int(value) for value in unavailable),
         lockedAssignments=locked,
-        alternativeLimit=int(arguments.get("alternativeLimit") or DEFAULT_ALTERNATIVE_LIMIT),
+        alternativeLimit=int(
+            arguments["alternativeLimit"]
+            if arguments.get("alternativeLimit") is not None
+            else DEFAULT_ALTERNATIVE_LIMIT
+        ),
         snapshotId=arguments.get("snapshotId"),
         tacticFingerprint=arguments.get("tacticFingerprint"),
     )
