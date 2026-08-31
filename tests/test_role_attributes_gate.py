@@ -92,7 +92,7 @@ async def test_get_role_attributes_unknown_role_yields_empty(backend: SQLiteTool
 async def test_find_clubs_name_contains(backend: SQLiteToolBackend) -> None:
     result = await backend.find_clubs({"name": "Test"})
     assert result["count"] == 1
-    assert result["clubs"][0]["name"] == "Test FC"
+    assert result["clubs"][0]["NAME"] == "Test FC"
 
 
 async def test_find_clubs_facility_filters(backend: SQLiteToolBackend) -> None:
@@ -101,4 +101,4 @@ async def test_find_clubs_facility_filters(backend: SQLiteToolBackend) -> None:
         [{"name": "Poor FC", "reputation": 3000, "training_facilities": 5}],
     )
     good = await backend.find_clubs({"trainingFacilitiesMin": 10})
-    assert [club["name"] for club in good["clubs"]] == ["Test FC"]
+    assert [club["NAME"] for club in good["clubs"]] == ["Test FC"]

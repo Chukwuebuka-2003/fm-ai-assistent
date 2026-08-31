@@ -60,11 +60,11 @@ async def backend(tmp_path: Path):
 
 
 async def test_staff_coaching_roles_rank_goalkeeping_first(backend: SQLiteToolBackend) -> None:
-    result = await backend.find_staff({"coachingRole": "goalkeeping_shot_stopping", "minimumCoachingStars": 4.0})
+    result = await backend.find_staff({"coachingRole": "goalkeeping", "minimumCoachingStars": 4.0})
     assert result["count"] == 1
-    roles = result["staff"][0]["coaching_roles"]
-    assert roles["goalkeeping_shot_stopping"]["score"] >= roles["attacking"]["score"]
-    assert 0.5 <= roles["goalkeeping_shot_stopping"]["stars"] <= 5.0
+    rating = result["staff"][0]["coaching_role_rating"]
+    assert rating["role"] == "goalkeeping"
+    assert 0.5 <= rating["stars"] <= 5.0
 
 
 async def test_find_staff_rejects_unknown_role(backend: SQLiteToolBackend) -> None:
@@ -102,5 +102,6 @@ async def test_recruit_for_tactic_slot_rejects_zero(backend: SQLiteToolBackend) 
 
 
 async def test_create_shortlist_rejects_oversized_name(backend: SQLiteToolBackend) -> None:
+    await backend.database.seed_rows("players", [{"unique_id": 100, "name": "Target"}])
     with pytest.raises(ValueError, match="too long"):
-        await backend.create_shortlist_file({"shortlistName": "x" * 250, "playerUniqueIds": [1]})
+        await backend.create_shortlist_file({"shortlistName": "x" * 250, "playerUniqueIds": [100]})

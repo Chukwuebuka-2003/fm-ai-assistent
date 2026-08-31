@@ -2,6 +2,7 @@ import pytest
 
 from fm_ai.db.store import Database
 from fm_ai.mcp.backend import SQLiteToolBackend
+from fm_ai.web.state import WebState
 
 
 @pytest.mark.asyncio
@@ -57,7 +58,10 @@ async def test_database_tools_filter_players_and_persist_recruitment_case(tmp_pa
             },
         ],
     )
-    backend = SQLiteToolBackend(database)
+    await database.seed_rows("load_metadata", [{"meta_key": "game_date", "meta_value": "2026-07-01"}])
+    state = WebState(database, tmp_path)
+    await state.refresh_managed_club("Feyenoord", "Eredivisie", "Netherlands", "Test Manager", 9001)
+    backend = SQLiteToolBackend(database, web_state=state)
 
     found = await backend.call(
         "fm26_find_players",
@@ -65,11 +69,11 @@ async def test_database_tools_filter_players_and_persist_recruitment_case(tmp_pa
     )
     updated = await backend.call(
         "fm26_update_recruitment_case",
-        {"playerUniqueId": 101, "interestStatus": "interested", "dealStage": "scouting"},
+        {"playerUniqueId": 101, "interestStatus": "interested", "dealStage": "monitoring"},
     )
     board = await backend.call("fm26_get_recruitment_board", {})
 
     assert found["count"] == 1
-    assert found["players"][0]["player_unique_id"] == 101
-    assert updated["recruitment_case"]["interest_status"] == "interested"
+    assert found["players"][0]["unique_id"] == 101
+    assert updated["case"]["interest_status"] == "interested"
     assert board["cases"][0]["player_unique_id"] == 101

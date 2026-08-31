@@ -741,9 +741,10 @@ async def managed_club_detect(
     competition: str = Form(...),
     nation: str = Form(...),
     manager: str | None = Form(default=None),
+    manager_unique_id: int | None = Form(default=None),
 ) -> HTMLResponse:
     state = get_web_state(request)
-    await state.refresh_managed_club(club_name, competition, nation, manager)
+    await state.refresh_managed_club(club_name, competition, nation, manager, manager_unique_id)
     return templates.TemplateResponse(
         request,
         "partials/managed_club_status.html",

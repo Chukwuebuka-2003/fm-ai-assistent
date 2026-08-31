@@ -47,9 +47,26 @@ async def database(tmp_path: Path):
     await db.close()
 
 
-def test_position_text_uses_best_position() -> None:
+def test_position_text_uses_all_natural_positions() -> None:
     striker: dict[str, Any] = {"striker": 18, "goalkeeper": 1}
     assert position_text(striker) == "ST"
+    every_position = {
+        "goalkeeper": 20,
+        "defender_left": 20,
+        "defender_central": 20,
+        "defender_right": 20,
+        "wing_back_left": 20,
+        "wing_back_right": 20,
+        "defensive_midfielder": 20,
+        "midfielder_left": 20,
+        "midfielder_central": 20,
+        "midfielder_right": 20,
+        "attacking_midfielder_left": 20,
+        "attacking_midfielder_central": 20,
+        "attacking_midfielder_right": 20,
+        "striker": 20,
+    }
+    assert position_text(every_position) == "GK,D(RLC),WB(RL),DM,M/AM (RLC),ST"
     empty: dict[str, Any] = {"striker": 0, "goalkeeper": 0}
     assert position_text(empty) == ""
 

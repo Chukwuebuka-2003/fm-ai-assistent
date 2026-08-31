@@ -109,7 +109,14 @@ class WebState:
     # ------------------------------------------------------------------
     # Managed club
     # ------------------------------------------------------------------
-    async def refresh_managed_club(self, club_name: str, competition: str, nation: str, manager: str | None) -> None:
+    async def refresh_managed_club(
+        self,
+        club_name: str,
+        competition: str,
+        nation: str,
+        manager: str | None,
+        manager_unique_id: int | None = None,
+    ) -> None:
         await self.database.fetch_one(
             "SELECT * FROM clubs WHERE LOWER(name)=LOWER(:name) LIMIT 1",
             {"name": club_name},
@@ -119,7 +126,11 @@ class WebState:
             competition=competition,
             nation=nation,
             manager_name=manager,
-            career_key=f"club:{club_name.lower()}",
+            career_key=(
+                f"{manager_unique_id}:{manager.lower().replace(' ', '-')}"
+                if manager_unique_id is not None and manager
+                else f"club:{club_name.lower()}"
+            ),
             state="available",
         )
 

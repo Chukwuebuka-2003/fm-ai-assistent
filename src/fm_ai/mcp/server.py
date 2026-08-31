@@ -1,5 +1,10 @@
+from collections.abc import Sequence
+from typing import Any
+
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ContentBlock
 
 from fm_ai.mcp.tools import ToolBackend, ToolSet
 
@@ -26,9 +31,29 @@ TOOL_NAMES = (
     "fm26_refresh_data",
 )
 
+_NO_ARGUMENT_TOOLS = {
+    "fm26_get_recruitment_board",
+    "fm26_get_staff_coaching_roles",
+    "fm26_refresh_data",
+}
+
+
+class JavaCompatibleFastMCP(FastMCP[None]):
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Sequence[ContentBlock] | dict[str, Any]:
+        if name in _NO_ARGUMENT_TOOLS and arguments:
+            raise ToolError(f"Unrecognized tool arguments: {sorted(arguments)}")
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as exc:
+            prefix = f"Error executing tool {name}: "
+            message = str(exc)
+            if message.startswith(prefix):
+                raise ToolError(message.removeprefix(prefix)) from exc
+            raise
+
 
 def create_mcp_server(backend: ToolBackend | None = None) -> FastMCP[None]:
-    server: FastMCP[None] = FastMCP(
+    server: FastMCP[None] = JavaCompatibleFastMCP(
         "fm-ai-assistent",
         instructions="Check fm26_get_data_status before decisions when freshness matters.",
         streamable_http_path="/mcp",

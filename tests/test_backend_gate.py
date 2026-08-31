@@ -87,7 +87,7 @@ async def test_analyze_squad_minimum_position_score_filters(backend: SQLiteToolB
 
 async def test_get_club_context_squad_summary(backend: SQLiteToolBackend) -> None:
     result = await backend.get_club_context({"clubName": "Test FC"})
-    assert result["squad_summary"]["count"] == 4
+    assert result["squad_summary"]["player_count"] == 4
     assert result["squad_summary"]["average_ca"] > 0
 
 
@@ -113,9 +113,8 @@ async def test_snapshot_status_block_shape() -> None:
 
 
 async def test_refresh_data_without_process(backend: SQLiteToolBackend) -> None:
-    result = await backend.refresh_data({})
-    assert result["refreshed"] is False
-    assert "snapshot" in result
+    with pytest.raises(ValueError, match="fm.exe process not found"):
+        await backend.refresh_data({})
 
 
 async def test_get_data_status_not_loaded(backend: SQLiteToolBackend) -> None:

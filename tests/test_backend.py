@@ -14,6 +14,7 @@ import pytest
 
 from fm_ai.db.store import Database
 from fm_ai.mcp.backend import SQLiteToolBackend
+from fm_ai.web.state import WebState
 
 PLAYERS = [
     {
@@ -170,7 +171,7 @@ async def test_find_players_filters_by_name(backend: SQLiteToolBackend) -> None:
     assert result["count"] == 1
     assert result["total_matches"] == 1
     assert result["detail_level"] == "compact"
-    assert result["players"][0]["player_unique_id"] == 100
+    assert result["players"][0]["unique_id"] == 100
     assert "snapshot" in result
 
 
@@ -178,14 +179,14 @@ async def test_find_players_filters_by_club_and_sorts(backend: SQLiteToolBackend
     only_test = await backend.find_players({"club": "Test FC", "sortBy": "ca", "sortDirection": "desc"})
     assert only_test["count"] == 1
     ascending = await backend.find_players({"sortBy": "ca", "sortDirection": "asc"})
-    assert ascending["players"][0]["player_unique_id"] == 101
+    assert ascending["players"][0]["unique_id"] == 101
 
 
 async def test_find_players_filters_boolean_flags(backend: SQLiteToolBackend) -> None:
     listed = await backend.find_players({"transferListed": True})
-    assert [player["player_unique_id"] for player in listed["players"]] == [101]
+    assert [player["unique_id"] for player in listed["players"]] == [101]
     injured = await backend.find_players({"injured": True})
-    assert [player["player_unique_id"] for player in injured["players"]] == [101]
+    assert [player["unique_id"] for player in injured["players"]] == [101]
 
 
 async def test_find_players_full_detail_level(backend: SQLiteToolBackend) -> None:
@@ -196,7 +197,7 @@ async def test_find_players_full_detail_level(backend: SQLiteToolBackend) -> Non
 async def test_get_player_details_by_unique_id(backend: SQLiteToolBackend) -> None:
     result = await backend.get_player_details({"playerUniqueId": 100})
     assert result["count"] == 1
-    assert result["players"][0]["name"] == "Jelmer Bouma"
+    assert result["players"][0]["NAME"] == "Jelmer Bouma"
 
 
 async def test_get_player_details_missing_returns_empty(backend: SQLiteToolBackend) -> None:
@@ -212,11 +213,11 @@ async def test_get_player_details_requires_selector(backend: SQLiteToolBackend) 
 async def test_find_clubs_by_reputation(backend: SQLiteToolBackend) -> None:
     result = await backend.find_clubs({"reputationMin": 6500})
     assert result["count"] == 1
-    assert result["clubs"][0]["name"] == "Test FC"
+    assert result["clubs"][0]["NAME"] == "Test FC"
 
 
 async def test_find_staff_by_coaching_role_stars(backend: SQLiteToolBackend) -> None:
-    result = await backend.find_staff({"coachingRole": "attacking", "minimumCoachingStars": 3.0})
+    result = await backend.find_staff({"coachingRole": "attacking_tactical", "minimumCoachingStars": 3.0})
     assert result["count"] == 1
     assert result["staff"][0]["staff_unique_id"] == 200
 
@@ -234,9 +235,9 @@ async def test_get_staff_coaching_roles_lists_nine_roles(backend: SQLiteToolBack
 
 async def test_get_club_context_includes_squad(backend: SQLiteToolBackend) -> None:
     result = await backend.get_club_context({"clubName": "Test FC"})
-    assert result["club"]["name"] == "Test FC"
-    assert result["squad_summary"]["count"] == 1
-    assert result["squad"][0]["player_unique_id"] == 100
+    assert result["club"]["NAME"] == "Test FC"
+    assert result["squad_summary"]["player_count"] == 1
+    assert result["squad"][0]["unique_id"] == 100
 
 
 async def test_get_club_context_unknown_club_raises(backend: SQLiteToolBackend) -> None:
@@ -247,21 +248,26 @@ async def test_get_club_context_unknown_club_raises(backend: SQLiteToolBackend) 
 # --------------------------------------------------------------------- recruitment board
 
 
-async def test_update_and_board_roundtrip(backend: SQLiteToolBackend) -> None:
+async def test_update_and_board_roundtrip(backend: SQLiteToolBackend, tmp_path: Path) -> None:
+    await backend.database.execute("INSERT INTO load_metadata(meta_key,meta_value) VALUES('game_date','2026-07-01')")
+    state = WebState(backend.database, tmp_path)
+    await state.refresh_managed_club("Test FC", "Eredivisie", "Netherlands", "Test Manager", 9001)
+    backend.web_state = state
     update = await backend.update_recruitment_case(
         {
             "playerUniqueId": 100,
             "interestStatus": "interested",
-            "dealStage": "negotiating",
+            "dealStage": "contract_negotiation",
             "quotedFee": 4_500_000,
             "note": "Watch in round 2",
         }
     )
-    assert update["recruitment_case"]["interest_status"] == "interested"
+    assert update["case"]["interest_status"] == "interested"
+    assert update["case"]["effective"] is True
     board = await backend.get_recruitment_board({})
     assert board["count"] == 1
-    assert board["cases"][0]["deal_stage"] == "negotiating"
-    assert board["cases"][0]["player_name"] == "Jelmer Bouma"
+    assert board["cases"][0]["deal_stage"] == "contract_negotiation"
+    assert board["cases"][0]["name"] == "Jelmer Bouma"
 
 
 async def test_update_recruitment_case_requires_existing_player(backend: SQLiteToolBackend) -> None:
@@ -273,8 +279,8 @@ async def test_update_recruitment_case_requires_existing_player(backend: SQLiteT
 
 
 async def test_compare_players_returns_pair(backend: SQLiteToolBackend) -> None:
-    result = await backend.compare_players({"playerUniqueIds": [100, 101]})
-    assert result["count"] == 2
+    result = await backend.compare_players({"playerUniqueIds": [100, 101], "managingClub": "Test FC"})
+    assert len(result["players"]) == 2
     assert {player["player_unique_id"] for player in result["players"]} == {100, 101}
 
 
@@ -284,21 +290,31 @@ async def test_compare_players_requires_two_to_eight(backend: SQLiteToolBackend)
 
 
 async def test_find_replacements_requires_single_selector(backend: SQLiteToolBackend) -> None:
-    with pytest.raises(ValueError, match="exactly one"):
-        await backend.find_replacements({"managingClub": "Test FC"})
-    with pytest.raises(ValueError, match="exactly one"):
-        await backend.find_replacements({"managingClub": "Test FC", "actualPosition": "ST", "tacticSlot": 1})
+    with pytest.raises(ValueError, match="supply exactly one"):
+        await backend.find_replacements(
+            {"referencePlayerUniqueId": 100, "managingClub": "Test FC"}
+        )
+    with pytest.raises(ValueError, match="supply exactly one"):
+        await backend.find_replacements(
+            {"referencePlayerUniqueId": 100, "managingClub": "Test FC", "actualPosition": "ST", "tacticSlot": 1}
+        )
 
 
 async def test_find_replacements_by_position(backend: SQLiteToolBackend) -> None:
     result = await backend.find_replacements(
-        {"managingClub": "Rival FC", "actualPosition": "ST", "maxAskingPrice": 50_000_000}
+        {
+            "referencePlayerUniqueId": 100,
+            "managingClub": "Test FC",
+            "actualPosition": "ST",
+            "maxAskingPrice": 50_000_000,
+            "minimumPositionScore": 10,
+        }
     )
     assert result["actual_position"] == "ST"
-    assert result["reference"] is None
+    assert result["reference"]["player_unique_id"] == 100
     ids = {candidate["player_unique_id"] for candidate in result["candidates"]}
-    assert 100 in ids  # Test FC striker, not Rival FC's own player
-    assert 101 not in ids
+    assert 101 in ids  # Rival FC striker, not Test FC's own player
+    assert 100 not in ids  # reference player excluded
     assert "criteria" in result
 
 
@@ -308,14 +324,15 @@ async def test_find_replacements_by_position(backend: SQLiteToolBackend) -> None
 async def test_create_shortlist_file_writes_fmf(backend: SQLiteToolBackend, tmp_path: Path) -> None:
     result = await backend.create_shortlist_file({"shortlistName": "Targets", "playerUniqueIds": [100, 101]})
     assert result["player_unique_ids"] == [100, 101]
-    assert result["bytes"] > 0
-    path = Path(result["path"])
-    assert path.is_file() and path.stat().st_size == result["bytes"]
+    assert result["file_size"] > 0
+    path = Path(result["file_path"])
+    assert path.is_file() and path.stat().st_size == result["file_size"]
+    assert result["players"] == ["Jelmer Bouma", "Daan Visser"]
 
 
-async def test_create_shortlist_file_rejects_blank_name(backend: SQLiteToolBackend) -> None:
-    with pytest.raises(ValueError, match="filename character"):
-        await backend.create_shortlist_file({"shortlistName": "///", "playerUniqueIds": [100]})
+async def test_create_shortlist_file_sanitizes_filename(backend: SQLiteToolBackend) -> None:
+    result = await backend.create_shortlist_file({"shortlistName": "///", "playerUniqueIds": [100]})
+    assert Path(result["file_path"]).name == "___.fmf"
 
 
 # --------------------------------------------------------------------- data status
@@ -329,8 +346,8 @@ async def test_get_data_status_reports_snapshot_state(backend: SQLiteToolBackend
 
 
 async def test_refresh_data_runs_without_live_process(backend: SQLiteToolBackend) -> None:
-    result = await backend.refresh_data({})
-    assert result["refreshed"] is False
+    with pytest.raises(ValueError, match="fm.exe process not found"):
+        await backend.refresh_data({})
 
 
 # --------------------------------------------------------------------- squad & lineup
