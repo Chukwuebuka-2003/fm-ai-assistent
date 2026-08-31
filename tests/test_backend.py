@@ -291,9 +291,7 @@ async def test_compare_players_requires_two_to_eight(backend: SQLiteToolBackend)
 
 async def test_find_replacements_requires_single_selector(backend: SQLiteToolBackend) -> None:
     with pytest.raises(ValueError, match="supply exactly one"):
-        await backend.find_replacements(
-            {"referencePlayerUniqueId": 100, "managingClub": "Test FC"}
-        )
+        await backend.find_replacements({"referencePlayerUniqueId": 100, "managingClub": "Test FC"})
     with pytest.raises(ValueError, match="supply exactly one"):
         await backend.find_replacements(
             {"referencePlayerUniqueId": 100, "managingClub": "Test FC", "actualPosition": "ST", "tacticSlot": 1}
@@ -384,7 +382,29 @@ async def test_transfer_shortlist_applies_gates(backend: SQLiteToolBackend) -> N
     assert result["guidance"].startswith("Ranked estimates")
 
 
-async def test_recruit_for_tactic_slot_returns_slot_info(backend: SQLiteToolBackend) -> None:
-    result = await backend.recruit_for_tactic_slot({"managingClub": "Rival FC", "tacticSlot": 14, "limit": 5})
-    assert result["slot"]["tactic_slot"] == 14
+async def test_recruit_for_tactic_slot_returns_slot_info(backend: SQLiteToolBackend, tmp_path: Path) -> None:
+    from fm_ai.web.state import TacticContext, WebState
+
+    state = WebState(backend.database, tmp_path)
+    state.tactic = TacticContext(
+        title="4-2-4-press",
+        fingerprint="abc123",
+        file_name="test.fmf",
+        version=1,
+        definition={
+            "name": "4-2-4-press",
+            "slots": [
+                {
+                    "slot": 1,
+                    "in_possession": {"position": "GK", "role": "Goalkeeper", "duty": "Defend"},
+                    "out_of_possession": {"position": "GK", "role": "Goalkeeper", "duty": "Defend"},
+                },
+            ],
+        },
+    )
+    backend.web_state = state
+    result = await backend.recruit_for_tactic_slot(
+        {"managingClub": "Rival FC", "tacticSlot": 1, "limit": 5, "minimumPositionScore": 1}
+    )
+    assert result["slot"]["tactic_slot"] == 1
     assert result["candidates"]

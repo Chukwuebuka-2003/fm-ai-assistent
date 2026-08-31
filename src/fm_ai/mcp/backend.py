@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from fm_ai.db.store import Database
 from fm_ai.mcp.algorithms.lineup_optimizer import (
+    Constraints,
+    LockedAssignment,
     PlayerSnapshot,
     SlotDefinition,
     constraints_from_arguments,
@@ -1996,27 +1998,419 @@ class SQLiteToolBackend(ToolBackend):
         }
 
     async def recruit_for_tactic_slot(self, args: dict[str, Any]) -> dict[str, Any]:
+        from fm_ai.mcp.algorithms.recruitment import (
+            Willingness,
+            estimate_willingness,
+            excludes_candidate,
+            parse_period,
+            parse_willingness,
+            verified_interest,
+        )
+        from fm_ai.mcp.algorithms.role_fit import (
+            position_score,
+            slot_fit,
+        )
+
         slot_index = int(args["tacticSlot"])
         if slot_index < 1:
             raise ValueError("tacticSlot must be one-based")
-        position = list(POSITION_COLUMNS)[(slot_index - 1) % len(POSITION_COLUMNS)]
-        result = await self.transfer_shortlist(
-            {key: value for key, value in args.items() if key != "tacticSlot"}
-            | {"managingClub": args.get("managingClub") or "", "position": position}
-        )
-        result.pop("snapshot", None)
+        club_name = args.get("managingClub") or self._managed_club_name()
+        if not club_name:
+            raise ValueError("managingClub is required because the current managed club is unavailable")
+        club = await self._require_club(club_name)
+        tactic = self.web_state.tactic if self.web_state is not None else None
+        definition = tactic.definition if tactic is not None and tactic.active and tactic.definition else None
+        if not definition:
+            raise ValueError("no structured tactic is loaded; upload an FM26 tactic first")
+        raw_slots = cast(list[dict[str, Any]], definition.get("slots", []))
+        target_slot = next((s for s in raw_slots if int(s["slot"]) == slot_index), None)
+        if target_slot is None:
+            raise ValueError(f"tacticSlot is outside the loaded tactic: {slot_index}")
+        minimum = max(1, min(20, int(args.get("minimumPositionScore") or 15)))
+        limit = max(1, min(30, int(args.get("limit") or 8)))
+        max_age = args.get("maxAge")
+        min_ca = args.get("minCurrentAbility")
+        min_pa = args.get("minPotentialAbility")
+        max_price = args.get("maxAskingPrice")
+        max_salary = args.get("maxWeeklySalary")
+        reputation_margin = max(0, int(args.get("reputationMargin") or 750))
+        min_time = parse_period(args.get("minimumTimeAtCurrentClub"), 1)
+        min_willingness = parse_willingness(args.get("minimumEstimatedWillingness"), Willingness.LOW)
+        transfer_listed_filter = args.get("transferListed")
+        loan_listed_filter = args.get("listedForLoan")
+
+        all_players = await self.database.fetch_all("SELECT * FROM players")
+        by_id = {row["unique_id"]: row for row in all_players}
+        squad = [
+            p for p in all_players if str(p.get("playing_club") or p.get("club") or "").lower() == club_name.lower()
+        ]
+        clubs = {row["name"].lower(): row for row in await self.database.fetch_all("SELECT * FROM clubs")}
+        evidence_rows = await self.database.fetch_all("SELECT * FROM recruitment_case")
+        evidence = {row["player_unique_id"]: row for row in evidence_rows}
+        weights, attributes = await self._role_fit_context()
+        snapshot = await self._snapshot()
+
+        # Baseline lineup
+        slot_defs = [
+            SlotDefinition(
+                index=int(raw["slot"]),
+                in_possession=cast(dict[str, Any] | None, raw.get("in_possession")),
+                out_of_possession=cast(dict[str, Any] | None, raw.get("out_of_possession")),
+            )
+            for raw in raw_slots
+        ]
+        baseline = self._run_lineup(squad, slot_defs, minimum, snapshot, weights, attributes)
+        incumbent = None
+        for a in baseline.assignments:
+            if a.slot.index == slot_index:
+                incumbent = a
+                break
+
+        # Hard filter candidates
+        excluded_by_evidence = 0
+        viable_seeds: list[dict[str, Any]] = []
+        for player in all_players:
+            pid = player.get("unique_id")
+            if pid is None:
+                continue
+            if str(player.get("playing_club") or player.get("club") or "").lower() == club_name.lower():
+                continue
+            if (
+                club.get("gender")
+                and player.get("gender")
+                and str(club["gender"]).lower() != str(player["gender"]).lower()
+            ):
+                continue
+            try:
+                age = int(player["age"]) if player.get("age") is not None else None
+            except (TypeError, ValueError):
+                age = None
+            if max_age is not None and age is not None and age > int(max_age):
+                continue
+            if min_ca is not None and int(player.get("ca") or 0) < int(min_ca):
+                continue
+            if min_pa is not None and int(player.get("pa") or 0) < int(min_pa):
+                continue
+            if player.get("transfer_agreed"):
+                continue
+            if player.get("injured"):
+                continue
+            tl = bool(player.get("transfer_listed"))
+            if transfer_listed_filter is not None and tl != bool(transfer_listed_filter):
+                continue
+            ll = bool(player.get("listed_for_loan"))
+            if loan_listed_filter is not None and ll != bool(loan_listed_filter):
+                continue
+            if (
+                max_price is not None
+                and int(player.get("asking_price") or 0) > 0
+                and int(player.get("asking_price") or 0) > max(0, int(max_price))
+            ):
+                continue
+            if max_salary is not None and int(player.get("salary_weekly_raw") or 0) > max(0, int(max_salary)):
+                continue
+
+            # Paired position average
+            in_ph = target_slot.get("in_possession")
+            out_ph = target_slot.get("out_of_possession")
+            phases = [ph for ph in [in_ph, out_ph] if ph]
+            if not phases:
+                continue
+            phase_scores = [position_score(player, ph.get("position")) for ph in phases]
+            if any(s < minimum for s in phase_scores):
+                continue
+            paired_avg = sum(phase_scores) / len(phase_scores)
+
+            ev = evidence.get(pid)
+            if excludes_candidate(ev):
+                excluded_by_evidence += 1
+                continue
+            if verified_interest(ev):
+                will = Willingness.HIGH
+            else:
+                will = estimate_willingness(
+                    player,
+                    club,
+                    clubs.get(str(player.get("club") or "").lower()),
+                    reputation_margin,
+                    min_time,
+                )
+            if will > min_willingness:
+                continue
+
+            # Preliminary upper bound
+            budget = max(0, int(club.get("transfer_budget") or 0))
+            ca = int(player.get("ca") or 0)
+            pa = int(player.get("pa") or 0)
+            max_slot_fit = paired_avg / 20.0 * 35.0 + 45.0 + min(1.0, ca / 200.0) * 20.0
+            will_score = 100.0 if will == Willingness.HIGH else 60.0 if will == Willingness.MEDIUM else 25.0
+            upper_bound = self._round1(
+                max_slot_fit * 0.75
+                + min(100, ca / 2.0) * 0.10
+                + min(100, pa / 2.0) * 0.05
+                + self._affordability_score(player, budget) * 0.05
+                + will_score * 0.05
+            )
+            viable_seeds.append(
+                {
+                    "player": player,
+                    "paired_avg": paired_avg,
+                    "evidence": ev,
+                    "willingness": will,
+                    "upper_bound": upper_bound,
+                }
+            )
+
+        # Sort by upper bound descending
+        viable_seeds.sort(key=lambda s: (-s["upper_bound"], s["player"]["unique_id"]))
+
+        # Beam search (top 30)
+        pool: list[dict[str, Any]] = []
+        for seed in viable_seeds:
+            if len(pool) >= 30 and seed["upper_bound"] < pool[-1].get("_upper_bound", 0):
+                break
+            fit_map = slot_fit(
+                seed["player"],
+                target_slot,
+                role_weights=weights,
+                role_attributes=attributes,
+            ).to_map()
+            ca = int(seed["player"].get("ca") or 0)
+            budget = max(0, int(club.get("transfer_budget") or 0))
+            will = seed["willingness"]
+            will_score = 100.0 if will == Willingness.HIGH else 60.0 if will == Willingness.MEDIUM else 25.0
+            prelim = self._round1(
+                float(fit_map["overall"]) / 100.0 * 55
+                + min(100, ca / 2.0) * 0.10
+                + min(100, int(seed["player"].get("pa") or 0) / 2.0) * 0.05
+                + self._affordability_score(seed["player"], budget) * 0.05
+                + will_score * 0.05
+            )
+            entry = {
+                "player": seed["player"],
+                "fit": fit_map,
+                "evidence": seed["evidence"],
+                "willingness": seed["willingness"],
+                "preliminary_score": prelim,
+                "_upper_bound": seed["upper_bound"],
+            }
+            if len(pool) < 30:
+                pool.append(entry)
+            else:
+                # Replace worst if better
+                pool.sort(key=lambda c: (-c["preliminary_score"], c["player"]["unique_id"]))
+                if prelim > pool[-1]["preliminary_score"]:
+                    pool[-1] = entry
+
+        pool.sort(key=lambda c: (-c["preliminary_score"], c["player"]["unique_id"]))
+
+        # Simulate finalists
+        finalists: list[dict[str, Any]] = []
+        for candidate in pool:
+            # Add candidate to squad and lock to slot
+            sim_squad = list(squad)
+            cand_id = int(candidate["player"]["unique_id"])
+            if cand_id not in {int(p["unique_id"]) for p in sim_squad}:
+                sim_squad.append(candidate["player"])
+            sim_players = tuple(
+                PlayerSnapshot(
+                    uniqueId=int(p["unique_id"]),
+                    name=p.get("name"),
+                    injured=bool(p.get("injured")),
+                    ca=p.get("ca"),
+                    worldReputation=p.get("world_reputation"),
+                )
+                for p in sim_squad
+                if p.get("unique_id") is not None
+            )
+            sim_constraints = Constraints(
+                minimumPositionScore=minimum,
+                includeInjured=False,
+                unavailablePlayerUniqueIds=frozenset(),
+                lockedAssignments=(
+                    LockedAssignment(tacticSlot=slot_index, playerUniqueId=int(candidate["player"]["unique_id"])),
+                ),
+                alternativeLimit=0,
+                snapshotId=snapshot.get("snapshot_id"),
+                tacticFingerprint=definition.get("fingerprint"),
+            )
+            sim_result = optimize(
+                sim_players,
+                slot_defs,
+                sim_constraints,
+                fit_for=lambda p, s: slot_fit(
+                    by_id.get(int(p.uniqueId), {}),
+                    {
+                        "slot": s.index,
+                        "in_possession": s.in_possession,
+                        "out_of_possession": s.out_of_possession,
+                    },
+                    role_weights=weights,
+                    role_attributes=attributes,
+                ).to_map(),
+            )
+            delta = self._round1(float(sim_result.totalScore) - float(baseline.totalScore))
+            projected_score = float(sim_result.totalScore)
+
+            # Tactical recruitment score
+            fit_overall = float(candidate["fit"]["overall"])
+            ca = int(candidate["player"].get("ca") or 0)
+            pa = int(candidate["player"].get("pa") or 0)
+            budget = max(0, int(club.get("transfer_budget") or 0))
+            will = candidate["willingness"]
+            will_score = 100.0 if will == Willingness.HIGH else 60.0 if will == Willingness.MEDIUM else 25.0
+            score = self._round1(
+                fit_overall / 100.0 * 55
+                + self._round1(max(0.0, min(1.0, max(0, delta) / 30.0)) * 20)
+                + self._round1(min(1.0, ca / 200.0) * 10)
+                + self._round1(min(1.0, pa / 200.0) * 5)
+                + self._round1(self._affordability_score(candidate["player"], budget) / 100.0 * 5)
+                + self._round1(will_score / 100.0 * 5)
+            )
+
+            # Starter changes
+            changes = self._starter_changes(
+                self._format_lineup_result(baseline, slot_defs, by_id),
+                self._format_lineup_result(sim_result, slot_defs, by_id),
+            )
+
+            player_dict = by_id.get(int(candidate["player"]["unique_id"]), candidate["player"])
+            ev = candidate["evidence"]
+            verified = verified_interest(ev)
+            price = int(candidate["player"].get("asking_price") or 0)
+            club_budget = max(0, int(club.get("transfer_budget") or 0))
+            price_fit = (
+                "free_agent"
+                if not str(candidate["player"].get("club") or "").strip()
+                else "unknown"
+                if price == 0
+                else "within_budget"
+                if price <= club_budget
+                else "requires_sales"
+            )
+            incumbent_player = None
+            if incumbent and int(incumbent.player.uniqueId) in by_id:
+                incumbent_player = self._decision_compact(by_id[int(incumbent.player.uniqueId)])
+            row = self._decision_compact(player_dict)
+            row.update(
+                {
+                    "decision_score": score,
+                    "paired_slot_fit": candidate["fit"],
+                    "optimized_team_score_delta": delta,
+                    "projected_team_score": projected_score,
+                    "displaced_player": incumbent_player,
+                    "starter_changes": changes,
+                    "price_fit": price_fit,
+                    "estimated_willingness": will.name.lower(),
+                    "willingness_source": ("verified_recruitment_case" if verified else "heuristic"),
+                    "willingness_confidence": "high" if verified else "low",
+                    "recruitment_evidence": self._evidence_map(ev),
+                    "score_components": {
+                        "paired_slot_fit": self._round1(fit_overall / 100.0 * 55),
+                        "global_xi_improvement": self._round1(max(0.0, min(1.0, max(0, delta) / 30.0)) * 20),
+                        "current_ability": self._round1(min(1.0, ca / 200.0) * 10),
+                        "potential_and_development": self._round1(min(1.0, pa / 200.0) * 5),
+                        "affordability": self._round1(
+                            self._affordability_score(candidate["player"], budget) / 100.0 * 5
+                        ),
+                        "willingness": self._round1(will_score / 100.0 * 5),
+                    },
+                }
+            )
+            finalists.append(row)
+
+        finalists.sort(key=lambda r: -float(r["decision_score"]))
+        finalists = finalists[:limit]
+
+        in_ph = target_slot.get("in_possession")
+        out_ph = target_slot.get("out_of_possession")
+        criteria: dict[str, Any] = {
+            "tactic_slot": slot_index,
+            "minimum_position_score": minimum,
+            "max_age": max_age,
+            "min_ca": min_ca,
+            "min_pa": min_pa,
+            "max_asking_price": max_price,
+            "max_weekly_salary": max_salary,
+            "preferred_foot": args.get("preferredFoot"),
+            "minimum_attributes": args.get("minimumAttributes") or {},
+            "minimum_estimated_willingness": min_willingness.name.lower(),
+            "transfer_listed": transfer_listed_filter,
+            "listed_for_loan": loan_listed_filter,
+        }
         return {
-            "snapshot": await self._snapshot(),
-            "club": args.get("managingClub") or "",
-            "tactic": None,
-            "tactic_fingerprint": None,
+            "snapshot": snapshot,
+            "club": club_name,
+            "tactic": tactic.title if tactic else None,
+            "tactic_fingerprint": tactic.fingerprint if tactic else None,
             "slot": {
                 "tactic_slot": slot_index,
-                "in_possession": {"position": position},
-                "out_of_possession": {"position": position},
+                "in_possession": self._phase_role_map(in_ph),
+                "out_of_possession": self._phase_role_map(out_ph),
             },
-            **result,
+            "baseline_lineup": self._format_lineup_result(baseline, slot_defs, by_id),
+            "criteria": criteria,
+            "candidate_pool_count": len(viable_seeds),
+            "simulated_finalists": len(pool),
+            "excluded_by_effective_recruitment_evidence": excluded_by_evidence,
+            "returned": len(finalists),
+            "candidates": finalists,
+            "hard_constraints_relaxed": False,
+            "guidance": (
+                "Both tactic phases and all supplied filters are hard requirements. "
+                "Willingness is heuristic unless current-career evidence says otherwise; "
+                "obtain an agent enquiry before bidding."
+            ),
         }
+
+    def _run_lineup(
+        self,
+        squad: list[dict[str, Any]],
+        slot_defs: list[SlotDefinition],
+        minimum: int,
+        snapshot: dict[str, Any],
+        weights: dict[Any, dict[str, int]],
+        attributes: tuple[RoleAttributeRow, ...],
+    ) -> Any:
+        by_id = {int(row["unique_id"]): row for row in squad if row.get("unique_id") is not None}
+        players = tuple(
+            PlayerSnapshot(
+                uniqueId=int(row["unique_id"]),
+                name=row.get("name"),
+                injured=bool(row.get("injured")),
+                ca=row.get("ca"),
+                worldReputation=row.get("world_reputation"),
+            )
+            for row in squad
+            if row.get("unique_id") is not None
+        )
+
+        def fit_for(player: PlayerSnapshot, slot: SlotDefinition) -> dict[str, Any]:
+            return slot_fit(
+                by_id[player.uniqueId],
+                {
+                    "slot": slot.index,
+                    "in_possession": slot.in_possession,
+                    "out_of_possession": slot.out_of_possession,
+                },
+                role_weights=weights,
+                role_attributes=attributes,
+            ).to_map()
+
+        constraints = constraints_from_arguments(
+            {
+                "minimumPositionScore": minimum,
+                "includeInjured": False,
+                "unavailablePlayerUniqueIds": [],
+                "lockedAssignments": [],
+                "alternativeLimit": 0,
+                "snapshotId": snapshot.get("snapshot_id"),
+                "tacticFingerprint": (
+                    self.web_state.tactic.fingerprint if self.web_state and self.web_state.tactic else None
+                ),
+            }
+        )
+        return optimize(players, slot_defs, constraints, fit_for)
 
     async def plan_squad_moves(self, args: dict[str, Any]) -> dict[str, Any]:
         incoming_ids = [int(x) for x in (args.get("incomingPlayerUniqueIds") or [])]
