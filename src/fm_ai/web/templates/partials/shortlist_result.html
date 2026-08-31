@@ -1,0 +1,14 @@
+{% if shortlist %}
+  <div class="card">
+    <h3 class="card-title">Shortlist created</h3>
+    <dl class="kv">
+      <dt>Name</dt><dd>{{ shortlist.shortlist_name }}</dd>
+      <dt>Path</dt><dd><code>{{ shortlist.path }}</code></dd>
+      <dt>Bytes</dt><dd>{{ shortlist.bytes }}</dd>
+      <dt>Players</dt><dd>{{ shortlist.player_unique_ids|length }}</dd>
+    </dl>
+    <p class="muted">Copy this file into your FM26 <code>shortlists</code> folder to import it.</p>
+  </div>
+{% elif error %}
+  <div class="card"><p class="badge danger">{{ error }}</p></div>
+{% endif %}

@@ -1,0 +1,27 @@
+{% extends "page.html" %}
+{% block page_content %}
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Managed club</h2>
+    <span class="badge {% if managed_club.available %}dot{% else %}warn{% endif %}">{{ managed_club.state }}</span>
+  </div>
+  {% if managed_club.available %}
+    <dl class="kv">
+      <dt>Club</dt><dd><strong>{{ managed_club.club_name }}</strong></dd>
+      <dt>Competition</dt><dd>{{ managed_club.competition or '—' }}</dd>
+      <dt>Nation</dt><dd>{{ managed_club.nation or '—' }}</dd>
+      <dt>Manager</dt><dd>{{ managed_club.manager_name or '—' }}</dd>
+      <dt>Career key</dt><dd><code>{{ managed_club.career_key or '—' }}</code></dd>
+    </dl>
+    <form hx-post="/managed-club/toggle" hx-target="#managed-club-status" hx-swap="innerHTML" style="margin-top:8px">
+      <input type="hidden" name="enabled" value="{{ 'false' if managed_club.include_in_chats else 'true' }}">
+      <button class="btn {% if managed_club.include_in_chats %}primary{% else %}subtle{% endif %}">
+        {{ 'Disable in AI chats' if managed_club.include_in_chats else 'Enable in AI chats' }}
+      </button>
+    </form>
+  {% else %}
+    <p class="empty-state">{{ managed_club.message or 'No managed club detected yet. Load data from FM26 to populate this view.' }}</p>
+  {% endif %}
+  <div id="managed-club-status"></div>
+</div>
+{% endblock %}

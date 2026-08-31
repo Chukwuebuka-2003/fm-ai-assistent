@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FM AI Assistent
+Comment=Football Manager 26 data assistant and MCP server
+Exec=fm-ai-assistent
+Icon=fm-ai-assistent
+Categories=Utility;Sports;
+Terminal=false

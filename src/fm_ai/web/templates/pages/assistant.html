@@ -1,0 +1,27 @@
+{% extends "page.html" %}
+{% block page_content %}
+<div class="grid cols-3">
+  {% for provider in providers %}
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">{{ provider.name }}</h2>
+        <span class="badge {% if provider.availability.ready() %}dot{% else %}muted{% endif %}">
+          {{ provider.availability.state.value }}
+        </span>
+      </div>
+      <p class="muted">{{ provider.availability.detail or 'No additional detail.' }}</p>
+      <form class="chat-form" data-chat-stream data-provider="{{ provider.id }}">
+        <label class="muted">Conversation</label>
+        <input type="text" name="conversation" value="{{ provider.id }}-default" placeholder="Conversation id">
+        <textarea name="prompt" rows="4" placeholder="Ask anything about your FM26 save…"></textarea>
+        <div class="toolbar">
+          <button class="btn primary" type="submit" data-chat-send>Send</button>
+          <button class="btn" type="button" data-chat-stop disabled>Stop</button>
+          <span class="muted" data-chat-status></span>
+        </div>
+        <div class="chat-log" data-chat-log aria-live="polite"></div>
+      </form>
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

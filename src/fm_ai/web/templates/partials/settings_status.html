@@ -1,0 +1,5 @@
+{% if settings %}
+  <p class="badge dot">Saved — currency is now {{ settings.currency }}</p>
+{% elif error %}
+  <p class="badge danger">{{ error }}</p>
+{% endif %}

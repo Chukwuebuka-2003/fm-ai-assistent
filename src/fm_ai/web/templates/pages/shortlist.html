@@ -1,0 +1,19 @@
+{% extends "page.html" %}
+{% block page_content %}
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Create FM26 shortlist</h2>
+    <span class="badge muted">.fmf export</span>
+  </div>
+  <form hx-post="/shortlist/create" hx-target="#shortlist-result" hx-swap="innerHTML" hx-encoding="multipart/form-data">
+    <label class="muted">Shortlist name</label>
+    <input type="text" name="name" required maxlength="200" placeholder="Young centre-backs">
+    <label class="muted">Player unique IDs (one per line, or comma separated)</label>
+    <textarea name="player_unique_ids" rows="6" placeholder="2002082558&#10;2002093222" required></textarea>
+    <div class="toolbar" style="margin-top:8px">
+      <button class="btn primary" type="submit">Create shortlist file</button>
+    </div>
+  </form>
+</div>
+<div id="shortlist-result" class="card"></div>
+{% endblock %}

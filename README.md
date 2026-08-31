@@ -1,229 +1,192 @@
 # FM AI Assistent
 
-FM AI Assistent is a local companion app for **Football Manager 2026** on Windows 11 and Linux.
+FM AI Assistent is a local Football Manager 26 companion for squad analysis, lineup optimization, recruitment decisions, tactics, shortlists, and AI-assisted workflows.
 
-It reads your loaded FM26 save directly from memory so you can:
+The current application is being rewritten from Java to Python 3.13. The Python runtime uses FastAPI, Jinja2, HTMX, FastMCP, SQLite, SQLAlchemy, and Alembic. The Java source remains in the repository as the behavioral reference until all parity and platform gates pass.
 
-- search and compare players, staff, clubs and competitions;
-- inspect attributes, positions, contracts, wages and budgets;
-- ask an AI assistant for recruitment, squad and tactical advice;
-- give the AI extra context about your managed club and an exported `.fmf` tactic.
+## Safety and privacy
 
-Your FM data and tactic file are processed locally. FM AI Assistent does not require or store an AI API key.
+- The web and MCP servers bind to `127.0.0.1` by default.
+- Football Manager process access is read-only.
+- Local AI providers retain their own CLI authentication; provider secrets are not stored by FM AI Assistent.
+- Generated shortlist files are written to disk. The application never writes to Football Manager process memory.
 
-The assistant can also diagnose tactic-specific squad depth, compare finalists, find replacements,
-model incoming and outgoing moves, and retain verified recruitment evidence between RAM refreshes.
+## Requirements
 
-## Install
+- Python 3.13
+- [uv](https://docs.astral.sh/uv/)
+- Football Manager 26 for live data refresh
+- A supported 64-bit operating system:
+  - Linux
+  - Windows 10 or later
 
-Download the latest version from [GitHub Releases](https://github.com/JelmerBouma1985/fm-ai-assistent/releases/latest).
+Java and Maven are needed only for reference parity tests and legacy H2 export.
 
-Choose one of the release assets:
-
-| Download | Best for | Requirement |
-|---|---|---|
-| **Desktop application** | Most users | Nothing else to install |
-| **Native image** | A small standalone application | Nothing else to install |
-| **JAR** | Users who already have Java | Java 25 or newer |
-
-### Desktop application (recommended)
-
-Download the desktop application for your operating system, extract it when necessary, and run **FM AI Assistent**.
-
-On Linux, make the downloaded launcher executable if required:
+## Development setup
 
 ```bash
-chmod +x "FM AI Assistent"
+git clone https://github.com/Chukwuebuka-2003/fm-ai-assistent.git
+cd fm-ai-assistent
+uv sync --all-extras
+uv run fm-ai-assistent --no-browser
 ```
 
-### Native image
+Open:
 
-Download the native image for your operating system. On Linux:
+```text
+http://127.0.0.1:8080
+```
+
+Useful launcher options:
+
+```text
+--host HOST          Listen address; defaults to 127.0.0.1
+--port PORT          Listen port; defaults to 8080
+--no-browser         Do not open the browser automatically
+--allow-external     Required when binding outside localhost
+```
+
+Environment variables use the `FM_AI_` prefix:
 
 ```bash
-chmod +x fm-ai-assistent
-./fm-ai-assistent
+FM_AI_DATABASE_URL='sqlite+aiosqlite:////absolute/path/fm-ai-assistent.sqlite'
+FM_AI_DATA_DIRECTORY='/absolute/path/to/application-data'
 ```
 
-### JAR
+The default application-data directory is `~/.fm-ai-assistent`.
 
-Install Java 25 or newer, download the JAR, and run:
+## Web interface
 
-```bash
-java -jar fm-ai-assistent.jar
+The server-rendered Jinja2 and HTMX interface provides:
+
+- dashboard and live snapshot status;
+- player, staff, club, and competition search;
+- player and staff detail dialogs;
+- managed-club selection;
+- tactic upload, decoding, activation, and clearing;
+- shortlist creation;
+- squad, lineup, recruitment, and decision views;
+- Codex, Antigravity, and GitHub Copilot chat seams with streaming and approval events;
+- local currency and application settings.
+
+## MCP server
+
+The stateless Streamable HTTP endpoint is:
+
+```text
+http://127.0.0.1:8080/mcp
 ```
 
-The application is available at [http://127.0.0.1:8080](http://127.0.0.1:8080). The desktop application normally opens this page automatically.
-
-## Use the app
-
-1. Start Football Manager 2026 and load your save.
-2. Start FM AI Assistent as the same computer user as FM26.
-3. Open [http://127.0.0.1:8080](http://127.0.0.1:8080) if it did not open automatically.
-4. Select **Load data**.
-5. Browse the **Players**, **Staff**, **Clubs** and **Competitions** tabs, or open **AI assistent**.
-
-The **Staff** tab includes job, club, division, ability, reputation, salary, contract and English attribute filters. Its dedicated **Coaching roles** filter tab lists all nine assignments and lets you set an independent minimum star rating for each one; a staff member must satisfy every selected role threshold. The table shows every staff member's best training assignment. Select a staff member to inspect all nine FM26 coaching ratings, their role-specific weighted attributes, the calculated 0-20 score and its English quality tier.
-
-For agent-driven staff recruitment, call `fm26_get_staff_coaching_roles` to discover the supported assignment keys and formula, then pass `coachingRole` and `minimumCoachingStars` to `fm26_find_staff`. Use `fm26_get_staff_details` with the returned FM Unique ID to compare the complete attribute and role-rating breakdown.
-
-Select **Load data** again after opening another save, changing clubs or advancing to data you want the app to refresh.
-
-![Player database after loading Football Manager 2026 data](screenshots/players_tab.png)
-
-## Use the AI assistant
-
-The embedded chat supports locally installed **Codex**, **Antigravity** and **GitHub Copilot**. You only need to install and sign in to the agent you want to use.
-
-1. Complete the one-time setup for your chosen agent below.
-2. Start FM26, load your save and select **Load data**.
-3. Open **AI assistent**.
-4. Choose the agent from the **Agent** list.
-5. Select **Context** to control what is included with your messages.
-6. Start a new chat and ask your question.
-
-![AI assistant with agent selection, conversations and chat input](screenshots/ai-assistent-tab.png)
-
-### AI context
-
-The managed club is detected automatically when you select **Load data**.
-
-To add your tactic, select **Context** in the AI assistant, upload the `.fmf` tactic file exported by FM26, and close the context window. The app converts the tactic into information the AI can understand.
-
-Use the **Include in AI chats** checkboxes to enable or disable the managed-club and tactic context without removing them from the app.
-
-![AI context settings for the managed club and uploaded tactic](screenshots/ai-context.png)
-
-### Create an FM26 player shortlist
-
-After the agent has found and discussed transfer targets, ask it to create an importable shortlist, for example: `Create an FM26 shortlist called Young centre-backs with these players.` The agent uses each player's FM Unique ID and writes a player-shortlist `.fmf` file directly to the detected FM26 `shortlists` folder.
-
-### Decision workflow
-
-For faster and more reproducible answers, the agent can now use task-level tools instead of assembling every conclusion from raw player rows:
-
-1. Check `fm26_get_data_status` and refresh stale data with `fm26_refresh_data`.
-2. Diagnose depth and the two phases of the loaded tactic with `fm26_analyze_squad`.
-3. Build a globally optimized unique XI with `fm26_optimize_lineup`; one player is never assigned to two slots.
-4. Recruit against both roles of a weak slot with `fm26_recruit_for_tactic_slot`, or use `fm26_transfer_shortlist` for a literal single position/role.
-5. Match a known incumbent with `fm26_find_replacements`, supplying the actual deployed position or tactic slot explicitly.
-6. Compare finalists by FM Unique ID with `fm26_compare_players`.
-7. Record agent-enquiry or in-game evidence with `fm26_update_recruitment_case`.
-8. Test the optimized-XI, depth and financial effect of moves with `fm26_plan_squad_moves` before acting in FM26.
-
-Decision responses include the snapshot identity and loaded-tactic fingerprint. Unknown asking prices, wage demands and sale proceeds remain explicit rather than being treated as zero. The tactic and recruitment board are stored in the local application database. Recruitment evidence is isolated by FM career and authoritative for 30 in-game days by default; expired, other-career and legacy evidence remains visible but cannot override current decisions.
-
-## Set up an AI agent
-
-FM AI Assistent uses the agent's normal local login. It does not ask for a Codex, Gemini or GitHub API key.
-
-### Codex
-
-1. Install the [Codex CLI](https://developers.openai.com/codex/cli/).
-2. Open **AI assistent**, choose **Codex**, and use **Sign in with ChatGPT** when shown.
-3. If Codex cannot see the FM26 tools, run this once in a terminal while FM AI Assistent is running:
-
-```bash
-codex mcp add fm-ai-assistent --url http://127.0.0.1:8080/mcp
-```
-
-Codex asks for approval in the app before using tools that require permission.
-
-### Antigravity
-
-1. Install the [Antigravity CLI](https://codelabs.developers.google.com/antigravity-cli-hands-on) (`agy`).
-2. Run `agy` once in a terminal, sign in with Google and approve the workspace when requested.
-3. Add FM AI Assistent to `~/.gemini/config/mcp_config.json`:
+Example client configuration:
 
 ```json
 {
   "mcpServers": {
     "fm-ai-assistent": {
-      "serverUrl": "http://127.0.0.1:8080/mcp"
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:8080/mcp"
     }
   }
 }
 ```
 
-Antigravity cannot show an approval popup during a headless chat. Add the following FM26 tool permissions to the existing `permissions.allow` list in `~/.gemini/antigravity-cli/settings.json`:
+The public contract contains exactly 20 tools:
 
-```json
-{
-  "permissions": {
-    "allow": [
-      "mcp(fm-ai-assistent/fm26_find_clubs)",
-      "mcp(fm-ai-assistent/fm26_find_players)",
-      "mcp(fm-ai-assistent/fm26_get_club_context)",
-      "mcp(fm-ai-assistent/fm26_get_player_details)",
-      "mcp(fm-ai-assistent/fm26_find_staff)",
-      "mcp(fm-ai-assistent/fm26_get_staff_details)",
-      "mcp(fm-ai-assistent/fm26_get_staff_coaching_roles)",
-      "mcp(fm-ai-assistent/fm26_get_role_attributes)",
-      "mcp(fm-ai-assistent/fm26_transfer_shortlist)",
-      "mcp(fm-ai-assistent/fm26_get_data_status)",
-      "mcp(fm-ai-assistent/fm26_analyze_squad)",
-      "mcp(fm-ai-assistent/fm26_optimize_lineup)",
-      "mcp(fm-ai-assistent/fm26_recruit_for_tactic_slot)",
-      "mcp(fm-ai-assistent/fm26_compare_players)",
-      "mcp(fm-ai-assistent/fm26_find_replacements)",
-      "mcp(fm-ai-assistent/fm26_plan_squad_moves)",
-      "mcp(fm-ai-assistent/fm26_get_recruitment_board)",
-      "mcp(fm-ai-assistent/fm26_update_recruitment_case)",
-      "mcp(fm-ai-assistent/fm26_refresh_data)",
-      "mcp(fm-ai-assistent/fm26_create_shortlist_file)"
-    ]
-  }
-}
-```
+1. `fm26_find_clubs`
+2. `fm26_get_club_context`
+3. `fm26_find_players`
+4. `fm26_get_player_details`
+5. `fm26_find_staff`
+6. `fm26_get_staff_details`
+7. `fm26_get_staff_coaching_roles`
+8. `fm26_create_shortlist_file`
+9. `fm26_get_role_attributes`
+10. `fm26_transfer_shortlist`
+11. `fm26_optimize_lineup`
+12. `fm26_recruit_for_tactic_slot`
+13. `fm26_analyze_squad`
+14. `fm26_compare_players`
+15. `fm26_find_replacements`
+16. `fm26_plan_squad_moves`
+17. `fm26_update_recruitment_case`
+18. `fm26_get_recruitment_board`
+19. `fm26_get_data_status`
+20. `fm26_refresh_data`
 
-If the file already contains settings or permissions, merge these entries into it instead of replacing the complete file. `fm26_create_shortlist_file` writes one new `.fmf` file, `fm26_update_recruitment_case` writes local decision evidence, and `fm26_refresh_data` replaces the app's local data snapshot. None of these tools writes to the FM26 process; the other listed tools are read-only.
+Compatibility tests cover MCP protocol versions `2025-11-25` and `2025-06-18`.
 
-### GitHub Copilot
+## Database migration
 
-1. Install [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/cli-getting-started).
-2. Sign in once:
+SQLite replaces the legacy H2 database. The migration utility exports H2 in read-only mode and imports supported data transactionally:
 
 ```bash
-copilot login
+uv run python -m fm_ai.migration.h2_to_sqlite \
+  --h2-base "$HOME/.fm-ai-assistent/fm-ai-assistent" \
+  --h2-jar /path/to/h2.jar \
+  --output "$HOME/.fm-ai-assistent/fm-ai-assistent.sqlite"
 ```
 
-3. Start FM AI Assistent and add its MCP server:
+See [docs/migration.md](docs/migration.md) for backup, SQL-export, Alembic, and verification instructions.
+
+## Packaging
+
+### Linux executable
 
 ```bash
-copilot mcp add --transport http fm-ai-assistent http://127.0.0.1:8080/mcp
+uv run pyinstaller --clean --noconfirm packaging/fm-ai-assistent.spec
+./dist/fm-ai-assistent --no-browser
 ```
 
-Do not add it again if `copilot mcp list` already shows `fm-ai-assistent`. Copilot permission prompts appear inside the app. For the app's read-only FM26 tools, you can choose **Always allow this MCP tool**.
+### Linux AppImage
 
-## Troubleshooting
+Install or download `linuxdeploy`, then run:
 
-### No FM26 data is found
-
-- Make sure FM26 is running and a save is fully loaded.
-- Run FM26 and FM AI Assistent as the same computer user.
-- On Windows, use the same administrator level for both applications.
-- Select **Load data** again.
-
-### An AI agent is unavailable
-
-Install the selected CLI, complete its normal login, and restart FM AI Assistent so it can find the new command.
-
-### The AI cannot use FM26 tools
-
-- Keep FM AI Assistent running while using the chat.
-- Check that the agent's MCP server address is `http://127.0.0.1:8080/mcp`.
-- For Antigravity, check that the server name and permission rules both use `fm-ai-assistent`.
-
-### The app does not open
-
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080) manually. Only one copy of FM AI Assistent can use port 8080 at a time.
-
-Desktop application logs are stored in:
-
-```text
-~/.fm-ai-assistent/fm-ai-assistent.log
+```bash
+LINUXDEPLOY=/path/to/linuxdeploy bash packaging/linux/build-appimage.sh
+./FM_AI_Assistent-x86_64.AppImage --no-browser
 ```
 
-## Privacy and safety
+On systems without FUSE, verify with:
 
-FM AI Assistent listens only on your own computer by default. Keep it local: enabled AI agents may access FM26 data, local files and tools after receiving the required permission.
+```bash
+./FM_AI_Assistent-x86_64.AppImage --appimage-extract-and-run --no-browser
+```
+
+### Windows executable
+
+Run in PowerShell on Windows:
+
+```powershell
+uv sync --all-extras
+.\packaging\windows\build.ps1
+.\dist\fm-ai-assistent.exe --no-browser
+```
+
+Windows artifacts must be built and boot-tested on Windows; cross-compiling the executable from Linux is not supported.
+
+## Verification
+
+Run the Python gates:
+
+```bash
+uv run ruff format --check src/fm_ai tests migrations
+uv run ruff check src/fm_ai tests migrations
+uv run mypy src/fm_ai
+uv run pytest --cov=fm_ai --cov-report=term-missing --cov-fail-under=90
+```
+
+Run the retained Java reference suite when Java 25 and Maven are available:
+
+```bash
+mvn test
+```
+
+The Java implementation is not removed until exact MCP, binary, database, browser, Linux, and Windows parity has been demonstrated.
+
+## Architecture
+
+See [docs/architecture.md](docs/architecture.md) for runtime boundaries, layers, persistence, provider integration, packaging, and cutover requirements.
+
+## License
+
+See [LICENSE](LICENSE).

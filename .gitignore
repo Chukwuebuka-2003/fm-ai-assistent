@@ -16,3 +16,12 @@ src/main/frontend/index.html
 /node_modules/
 /vite.generated.ts
 /.vaadin-node-tasks.lock
+/.hermes/
+/.venv/
+/build/
+/dist/
+*.AppImage
+*.msix
+*.db
+.coverage
+htmlcov/

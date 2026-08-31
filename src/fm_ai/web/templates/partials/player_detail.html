@@ -1,0 +1,69 @@
+<dialog class="modal" id="player-{{ player.unique_id }}">
+  <header>
+    <h2>{{ player.name }}</h2>
+    <button class="btn subtle" data-close-dialog>Close</button>
+  </header>
+  <div class="body">
+    <div class="tabs">
+      <button class="is-active" type="button" onclick="this.parentElement.nextElementSibling.querySelectorAll('[data-tab]').forEach(t=>t.hidden=true);this.parentElement.nextElementSibling.querySelector('[data-tab=info]').hidden=false;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('is-active'));this.classList.add('is-active');">Info</button>
+      <button type="button" onclick="this.parentElement.nextElementSibling.querySelectorAll('[data-tab]').forEach(t=>t.hidden=true);this.parentElement.nextElementSibling.querySelector('[data-tab=attr]').hidden=false;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('is-active'));this.classList.add('is-active');">Attributes</button>
+      <button type="button" onclick="this.parentElement.nextElementSibling.querySelectorAll('[data-tab]').forEach(t=>t.hidden=true);this.parentElement.nextElementSibling.querySelector('[data-tab=pos]').hidden=false;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('is-active'));this.classList.add('is-active');">Positions</button>
+    </div>
+
+    <section data-tab="info">
+      <dl class="kv">
+        <dt>Age</dt><dd>{{ player.age or '—' }} ({{ player.date_of_birth or '?' }})</dd>
+        <dt>Nationality</dt><dd>{{ player.nationality or '—' }}</dd>
+        <dt>Club</dt><dd>{{ player.club or '—' }}</dd>
+        <dt>Playing club</dt><dd>{{ player.playing_club or '—' }}{% if player.is_loaned_out %} <span class="badge warn">On loan</span>{% endif %}</dd>
+        <dt>Position</dt><dd>{{ position_text or '—' }}</dd>
+        <dt>Current ability</dt><dd>{{ player.ca or '—' }}</dd>
+        <dt>Potential ability</dt><dd>{{ player.pa or '—' }}</dd>
+        <dt>Salary</dt><dd>{{ format_salary(player.salary_weekly_raw) }}</dd>
+        <dt>Asking price</dt><dd>{{ format_money(player.asking_price) }}</dd>
+        <dt>Contract end</dt><dd>{{ player.contract_end_date or '—' }}</dd>
+        <dt>Joined</dt><dd>{{ player.joined_club_date or '—' }}</dd>
+        <dt>Current reputation</dt><dd>{{ player.current_reputation or '—' }}</dd>
+        <dt>World reputation</dt><dd>{{ player.world_reputation or '—' }}</dd>
+        {% if player.injured %}
+          <dt>Status</dt><dd><span class="badge danger">Injured — {{ player.injury or '?' }}</span> ({{ player.injury_expected_return or '?' }})</dd>
+        {% endif %}
+      </dl>
+    </section>
+
+    <section data-tab="attr" hidden>
+      <div class="grid cols-2">
+        {% for category, attributes in attribute_categories %}
+          <div class="card">
+            <div class="card-header"><h3 class="card-title">{{ category }}</h3></div>
+            <dl class="kv">
+              {% for attribute in attributes %}
+                <dt>{{ attribute.replace('_', ' ').title() }}</dt>
+                <dd>{{ player[attribute] or '—' }}</dd>
+              {% endfor %}
+            </dl>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section data-tab="pos" hidden>
+      <p class="muted">Position scores from 0–20. Click a cell to cycle CANNOT → CAN → COMPETENT → ACCOMPLISHED → NATURAL.</p>
+      <div class="position-grid">
+        {% for row_label, keys in position_rows %}
+          {% for key in keys %}
+            {% set score = position_scores[key] %}
+            <div class="position-cell {{ position_level(score) }}" title="{{ row_label }} — {{ key }}: {{ score }}">{{ key }}</div>
+          {% endfor %}
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+  <footer>
+    <form hx-post="/assistant/codex/conversation" hx-target="#assistant-frame" hx-swap="innerHTML" style="display:inline">
+      <input type="hidden" name="player_unique_id" value="{{ player.unique_id }}">
+      <button class="btn" type="submit">Ask AI about {{ player.name }}</button>
+    </form>
+    <button class="btn primary" data-close-dialog>Done</button>
+  </footer>
+</dialog>

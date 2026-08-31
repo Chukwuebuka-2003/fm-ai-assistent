@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{ title }}</h1>
+      <p class="page-subtitle">{{ description }}</p>
+    </div>
+    {% block header_extra %}{% endblock %}
+  </div>
+  {% block page_content %}{% endblock %}
+</section>
+{% endblock %}

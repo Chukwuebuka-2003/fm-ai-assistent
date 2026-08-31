@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ title }} · FM AI Assistent{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body hx-boost="true" hx-target="#main" hx-swap="innerHTML">
+<div class="app-shell">
+  <header class="app-bar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">FM</div>
+      <div>
+        <div class="brand-title">FM AI Assistent</div>
+        <div class="brand-descriptor">Football Manager 26 companion</div>
+      </div>
+    </div>
+    <nav class="app-tabs" aria-label="Primary">
+      {% for path, label in nav %}
+        <a href="{{ path }}"{% if request.url.path == path %} class="is-active"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <div class="app-actions">
+      <span class="app-status" id="snapshot-status" aria-live="polite">{% include "partials/status.html" %}</span>
+      <button class="ghost" hx-post="/snapshot/refresh" hx-target="#snapshot-status" hx-swap="innerHTML">Load data</button>
+    </div>
+  </header>
+  <main id="main">
+  {% block content %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>
